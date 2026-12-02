@@ -1,0 +1,35 @@
+{
+  "auditDate": "2026-12-02",
+  "baselineMain": "b72f8656b81516a68cfa30a98d48a03ba8436ab3",
+  "draftHead": "5a46734638c0f8a5c0e5e732539f06c23aee2a9c",
+  "testedApplication": "6d901c8aa9205e28627b071c705b24a630f86628",
+  "screenshots": 30,
+  "widths": [
+    320,
+    390,
+    768,
+    1440
+  ],
+  "qualityReviewPasses": 10,
+  "findings": 16,
+  "cleanup": {
+    "status": "PASS",
+    "providerCallsByVerifier": 0,
+    "helperStopped": true,
+    "loopbackListenersAbsent": true,
+    "disposableDatabaseClosed": true,
+    "externalProviderCalls": 0,
+    "hostedConnections": 0,
+    "mockResponses": 3,
+    "oldLedgersUnchanged": true,
+    "oldLedgersChecked": 4,
+    "runtimeFilesUnchanged": 217,
+    "checkedAt": "2026-12-02T23:50:49.328Z"
+  },
+  "limitations": [
+    "Local mocked Auth/database/queue and AI, not hosted verification",
+    "No new physical cooking, human timing or full screen-reader/device certification",
+    "Vault write limited by array-body mock adapter",
+    "Household handoff UI and source reproduction, not hosted safety-bypass proof"
+  ]
+}

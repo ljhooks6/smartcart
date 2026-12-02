@@ -1,0 +1,78 @@
+{
+  "status": "REPRODUCED",
+  "syntheticOnly": true,
+  "executedComponent": false,
+  "productionConnection": false,
+  "providerCalls": 0,
+  "mainAndDraftMergeIdentical": true,
+  "mergeSha256": "aa24ada0c845b42a7a31819b1dae383c24c9c8ee5287afccfd1494a939e85543",
+  "cases": [
+    {
+      "savedDraftDiet": "(empty)",
+      "newHouseholdRestriction": "Milk allergy",
+      "defaultsParsed": {
+        "legacy": "No preference",
+        "settings": {
+          "allergies": [],
+          "preferences": [],
+          "customAllergies": "Milk allergy",
+          "intolerances": "",
+          "medical": ""
+        },
+        "malformed": false
+      },
+      "submittedFormDiet": "(empty)",
+      "submittedFormParsed": {
+        "legacy": "",
+        "settings": {
+          "allergies": [],
+          "preferences": [],
+          "customAllergies": "",
+          "intolerances": "",
+          "medical": ""
+        },
+        "malformed": false
+      },
+      "timeAfterMerge": "Under 30 mins",
+      "equipmentAfterMerge": [
+        "Oven",
+        "Stovetop",
+        "Microwave"
+      ]
+    },
+    {
+      "savedDraftDiet": "No preference",
+      "newHouseholdRestriction": "Milk allergy",
+      "defaultsParsed": {
+        "legacy": "No preference",
+        "settings": {
+          "allergies": [],
+          "preferences": [],
+          "customAllergies": "Milk allergy",
+          "intolerances": "",
+          "medical": ""
+        },
+        "malformed": false
+      },
+      "submittedFormDiet": "No preference",
+      "submittedFormParsed": {
+        "legacy": "No preference",
+        "settings": {
+          "allergies": [],
+          "preferences": [],
+          "customAllergies": "",
+          "intolerances": "",
+          "medical": ""
+        },
+        "malformed": false
+      },
+      "timeAfterMerge": "Under 30 mins",
+      "equipmentAfterMerge": [
+        "Oven",
+        "Stovetop",
+        "Microwave"
+      ]
+    }
+  ],
+  "limitation": "Tests the exact source merge with real parser/default builder. UI handoff was observed separately; this does not demonstrate a hosted API or provider bypass."
+}
