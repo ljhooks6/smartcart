@@ -1,0 +1,169 @@
+{
+  "source": "Assignment 02I real-provider synthetic-only Cook test, December 2, 2026; rejected, never rendered as cooking instructions",
+  "candidates": [
+    {
+      "prep_time_minutes": 37,
+      "actions": [
+        {
+          "action": "Chop the carrot, onion, garlic, and tomatoes.",
+          "ingredientIds": [
+            3,
+            2,
+            4,
+            1
+          ],
+          "minutes": 5
+        },
+        {
+          "action": "Heat the olive oil.",
+          "ingredientIds": [
+            5
+          ],
+          "minutes": 1
+        },
+        {
+          "action": "Sauté the carrot and onion in the olive oil.",
+          "ingredientIds": [
+            3,
+            2,
+            5
+          ],
+          "minutes": 8
+        },
+        {
+          "action": "Sauté the garlic with the carrot, onion, and olive oil.",
+          "ingredientIds": [
+            4,
+            3,
+            2,
+            5
+          ],
+          "minutes": 1
+        },
+        {
+          "action": "Mix in the tomatoes, cooked chickpeas, water, salt, and black pepper.",
+          "ingredientIds": [
+            1,
+            0,
+            8,
+            6,
+            7
+          ],
+          "minutes": 1
+        },
+        {
+          "action": "Simmer with all ingredients.",
+          "ingredientIds": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "minutes": 15
+        },
+        {
+          "action": "Serve with all ingredients.",
+          "ingredientIds": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "minutes": 1
+        }
+      ]
+    },
+    {
+      "prep_time_minutes": 37,
+      "actions": [
+        {
+          "action": "Chop the carrot, onion, garlic, and tomatoes.",
+          "ingredientIds": [
+            3,
+            2,
+            4,
+            1
+          ],
+          "minutes": 5
+        },
+        {
+          "action": "Heat the olive oil.",
+          "ingredientIds": [
+            5
+          ],
+          "minutes": 1
+        },
+        {
+          "action": "Sauté the carrot and onion in the same olive oil.",
+          "ingredientIds": [
+            3,
+            2,
+            5
+          ],
+          "minutes": 8
+        },
+        {
+          "action": "Sauté the garlic with the carrot, onion, and same olive oil.",
+          "ingredientIds": [
+            4,
+            3,
+            2,
+            5
+          ],
+          "minutes": 1
+        },
+        {
+          "action": "Mix in the tomatoes, cooked chickpeas, water, salt, and black pepper.",
+          "ingredientIds": [
+            1,
+            0,
+            8,
+            6,
+            7
+          ],
+          "minutes": 1
+        },
+        {
+          "action": "Simmer with all ingredients, allowing time to bring the liquid to a simmer.",
+          "ingredientIds": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "minutes": 20
+        },
+        {
+          "action": "Serve with all ingredients.",
+          "ingredientIds": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8
+          ],
+          "minutes": 1
+        }
+      ]
+    }
+  ]
+}

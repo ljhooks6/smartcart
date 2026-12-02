@@ -12,7 +12,7 @@ import { formatRecipeIngredients } from "@/lib/recipe-ingredients";
 import { getRequestMembership } from "@/lib/server-membership";
 import { ingredientViolations, recipeViolations } from "@/lib/ai-food-constraints";
 import { generateValidatedFood } from "@/lib/validated-food-generation";
-import {pantryActionSchema,pantryRecipeProblems,renderPantryActions,pantryRecipeStockProblems,pantryCookingScopeProblems} from "@/lib/pantry-recipe-contract";
+import {pantryActionSchema,pantryRecipeProblems,renderPantryActions,pantryRecipeStockProblems,pantryCookingScopeProblems,pantryCookingStages} from "@/lib/pantry-recipe-contract";
 import {pantryQuantityProblem} from "@/lib/pantry-plan-quantities";
 import {resolveRecipeProvenance,RecipeProvenanceError} from "@/lib/recipe-provenance";
 
@@ -100,13 +100,15 @@ export async function POST(request: Request) {
     const cachedRecipeValid=!!(cachedOrdinaryValid&&cached.success&&cachedActions&&cached.data.title===mealTitle&&cached.data.prep_time_minutes===cachedActions.prep_time_minutes&&JSON.stringify(cached.data.ingredients)===JSON.stringify(ingredientLines)&&pantryRecipeProblems(cachedActions,ingredients,maximumMinutes,availableEquipment).length===0&&JSON.stringify(cached.data.steps)===JSON.stringify(renderPantryActions(cachedActions,ingredients,servings)));
     if(requestResult.data.verifyOnly)return NextResponse.json({verified:true,recipeBinding:proof.binding,recipeProvenanceVersion:2,pantryOnly:true,cachedRecipeValid});
     try{
-      const parsed=await generateValidatedFood(openai,{
+      const checked=await generateValidatedFood(openai,{
         model:membership.plan==="plus"?"gpt-6.1-sol":"gpt-6-luna",
-        system:'Return JSON only: {prep_time_minutes,actions:[{action,ingredientIds,minutes}]}. No additional fields or prose. This is a measured vegetable and already-cooked-legume stew, not rice or raw-legume cooking. Return exactly seven sequential stages: chop all carrot/onion/garlic/tomato IDs (5-12min); heat only olive oil (1-2min); saute carrot/onion with that SAME oil (8-12min); saute garlic with those SAME carrot/onion/oil IDs (1-2min); mix tomato/cooked-legume/water/salt/pepper IDs (1-2min); simmer ALL ingredient IDs (15-20min); serve ALL ingredient IDs (1-2min). Each ingredient enters the saucepan once; repeated references mean the same food, not another allocation. Every stage must list exactly its required IDs, no duplicates. Total prep_time_minutes covers every stage plus at least five minutes to bring liquid to a simmer and stays within maximumMinutes. Human-readable heat, texture, safe reheating and stop conditions are rendered by the server. Never add foods, change quantities/forms, omit preparation, compress timing or invent extra purchases.',
-        user:JSON.stringify({mealTitle,ingredients:ingredients.map((i,id)=>({id,...i})),servings,availableEquipment,maximumMinutes}),
-        parse:value=>pantryActionSchema.parse(value),
-        validate:value=>pantryRecipeProblems(value,ingredients,maximumMinutes,availableEquipment??[]),
+        system:'Return JSON only: {"prep_time_minutes":integer,"actions":[{"action":"chop","ingredientIds":[integer],"minutes":integer}]}. The action field must be a literal enum code, never an instruction sentence: "chop", "heat", "saute", "mix", "simmer", or "serve". No additional fields, prices or prose. Copy each action code and ingredientIds exactly from the seven supplied stages, in order: ["chop","heat","saute","saute","mix","simmer","serve"]. Choose positive integer minutes between each stage\'s minMinutes and maxMinutes. Do not include minMinutes/maxMinutes in the output. prep_time_minutes must be at least sum(actions.minutes) + 5 for reaching a simmer, and no more than maximumMinutes. This is a measured vegetable/already-cooked-legume stew, not rice or raw-legume cooking. Each ingredient enters once; repeated references mean the same food, not another allocation. Human-readable heat, texture, reheating and stop guidance is rendered by the server. Never change quantities/forms, omit preparation, compress time or invent extra purchases.',
+        user:JSON.stringify({mealTitle,ingredients:ingredients.map((i,id)=>({id,...i})),servings,availableEquipment,maximumMinutes,stages:pantryCookingStages(ingredients)}),
+        parse:value=>pantryActionSchema.safeParse(value),
+        validate:value=>value.success?pantryRecipeProblems(value.data,ingredients,maximumMinutes,availableEquipment??[]):["Invalid cooking-action schema at "+value.error.issues.slice(0,8).map(i=>i.path.join(".")||"root").join(", ")+". Copy the literal action codes and ingredientIds from stages; action is an enum such as \"chop\", not a cooking sentence. Return only prep_time_minutes and actions with action/ingredientIds/minutes; do not add ingredient prices."],
       });
+      if(!checked.success)throw new Error("Unverified cooking-action schema");
+      const parsed=checked.data;
       const output={title:mealTitle,prep_time_minutes:parsed.prep_time_minutes,ingredients:ingredientLines!,steps:renderPantryActions(parsed,ingredients,servings),pantryActions:parsed,pantryContractVersion:2,recipeBinding:proof.binding,recipeProvenanceVersion:2,dietarySafety:assessDiet(ingredientLines,diet)};
       if(recipeViolations(output,ingredients,preferences).length)return NextResponse.json({error:"Cooking instructions did not pass the existing food and equipment checks."},{status:422});
       const candidateFailure=candidateOutputResponse({diet,avoidIngredients},output);if(candidateFailure)return candidateFailure;

@@ -20,6 +20,13 @@ const role=(name:string)=>{
   if(["salt","black pepper"].includes(key))return "seasoning";
   return "unsupported";
 };
+// One authoritative stage/ID/timing specification for prompting and validation.
+// The model chooses bounded durations, never ingredient allocation or prose.
+export function pantryCookingStages(ingredients:Ingredient[]){
+  const stage=(action:PantryActions["actions"][number]["action"],roles:string[],minMinutes:number,maxMinutes:number)=>({action,ingredientIds:ingredients.flatMap((i,index)=>roles.includes(role(i.name))?[index]:[]),minMinutes,maxMinutes});
+  const all=["base","garlic","tomato","legume","water","seasoning","oil"];
+  return [stage("chop",["base","garlic","tomato"],5,12),stage("heat",["oil"],1,2),stage("saute",["base","oil"],8,12),stage("saute",["garlic","base","oil"],1,2),stage("mix",["tomato","legume","water","seasoning"],1,2),stage("simmer",all,15,20),stage("serve",all,1,2)];
+}
 // Initial practical scope: a small stovetop vegetable/cooked-legume stew.
 // Raw proteins, dry grains/legumes and unreviewed techniques fail before AI.
 export function pantryCookingScopeProblems(ingredients:Ingredient[],servings:number,maximum:number,equipment:string[]){
@@ -41,14 +48,12 @@ export function pantryRecipeProblems(value:PantryActions,ingredients:Ingredient[
   if(value.prep_time_minutes>maximum||value.actions.reduce((n,a)=>n+a.minutes,0)+5>value.prep_time_minutes)errors.push("Elapsed preparation must include all stages and five minutes for bringing the liquid to a simmer, within the selected limit.");
   if(value.actions.at(-1)?.action!=="serve")errors.push("Finish by serving the meal.");
   const used=new Set<number>();
-  const expected=["chop","heat","saute","saute","mix","simmer","serve"];
+  const stages=pantryCookingStages(ingredients),expected=stages.map(s=>s.action);
   if(JSON.stringify(value.actions.map(a=>a.action))!==JSON.stringify(expected))errors.push("Use the reviewed sequence: prepare produce, warm oil, soften onion/carrot, briefly cook garlic, add remaining measured stew ingredients, simmer, serve.");
-  const ids=(roles:string[])=>ingredients.flatMap((i,index)=>roles.includes(role(i.name))?[index]:[]).sort((a,b)=>a-b);
-  const groups=[ids(["base","garlic","tomato"]),ids(["oil"]),ids(["base","oil"]),ids(["garlic","base","oil"]),ids(["tomato","legume","water","seasoning"]),ids(["base","garlic","tomato","legume","water","seasoning","oil"]),ids(["base","garlic","tomato","legume","water","seasoning","oil"])];
-  const bounds=[[5,12],[1,2],[8,12],[1,2],[1,2],[15,20],[1,2]];
   value.actions.forEach((step,index)=>{
-    if(index>=groups.length||JSON.stringify([...step.ingredientIds].sort((a,b)=>a-b))!==JSON.stringify(groups[index]))errors.push("Ingredient allocation does not match the reviewed cooking stage; do not add the same quantity twice.");
-    if(!bounds[index]||step.minutes<bounds[index][0]||step.minutes>bounds[index][1])errors.push("Cooking-stage timing is outside the reviewed range.");
+    const required=stages[index];
+    if(!required||JSON.stringify([...step.ingredientIds].sort((a,b)=>a-b))!==JSON.stringify(required.ingredientIds))errors.push("Ingredient allocation does not match the reviewed cooking stage; do not add the same quantity twice.");
+    if(!required||step.minutes<required.minMinutes||step.minutes>required.maxMinutes)errors.push("Cooking-stage timing is outside the reviewed range.");
   });
   for(const step of value.actions){
     if(new Set(step.ingredientIds).size!==step.ingredientIds.length||step.ingredientIds.some(i=>!ingredients[i])){errors.push("Unknown or repeated ingredient reference.");continue;}

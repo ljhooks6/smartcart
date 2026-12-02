@@ -7,17 +7,18 @@ import {generationPostgresLab} from './helpers/generation-postgres-lab.mjs';
 import {stew,actions,inventory,input} from './fixtures/confirmed-stew.mjs';
 const raw=JSON.parse(readFileSync(new URL('./fixtures/pantry-six-dinners.json',import.meta.url)));
 const names={Rice:'Dry white rice','Black beans':'Cooked black beans',Chickpeas:'Cooked chickpeas'};
+const rejectedCook=JSON.parse(readFileSync(new URL('./fixtures/cook-live-rejections.json',import.meta.url))).candidates;
 async function setup(){
- const lab=await generationPostgresLab(),user=lab.people[0].id;let calls=0,reply=actions;
+ const lab=await generationPostgresLab(),user=lab.people[0].id,requests=[];let calls=0,reply=actions;
  const overrides={'./supabase-admin':{getSupabaseAdminClient:()=>lab.admin},'@/lib/product-access':{requireProductAccess:async()=>null},'@/lib/legal-agreements':{requireAgreements:async()=>null},'@/lib/server-membership':{getRequestMembership:async()=>({plan:'free',userId:user})},'@/lib/beta-pilot-ai':{pilotAIBudget:async()=>null}};
- class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify(reply)}}]};}}};}
+ class Provider{chat={completions:{create:async options=>{calls++;requests.push(structuredClone(options));return {choices:[{message:{content:JSON.stringify(Array.isArray(reply)?reply[Math.min(calls-1,reply.length-1)]:reply)}}]};}}};}
  const load=loader({...overrides,openai:Provider}),proof=load('lib/recipe-provenance.ts'),api=load('app/api/get-recipe/route.ts');
  async function seed(sourceInput=input,meal=stew,owner=user){
   const id=randomUUID();await lab.db.query('insert into smartcart_generation_jobs(id,owner_key,quota_key,user_id,request_key,input_hash,input,plan,status,result) values($1,$2,$2,$3,$4,$5,$6,$7,$8,$9)',[id,'user:'+owner,owner,randomUUID(),'synthetic',JSON.stringify(sourceInput),'free','completed',JSON.stringify({meals:[meal],desserts:[]})]);return id;
  }
  const id=await seed(),body={mealTitle:stew.name,servings:2,ingredients:stew.ingredients,pantryOnly:true,pantryPlanId:id,generationPlanId:id,pantryInventory:inventory,maximumMinutes:60,availableEquipment:['Stovetop'],diet:'No preference'};
  const post=patch=>api.POST(new Request('http://localhost:3052/api/get-recipe',{method:'POST',body:JSON.stringify({...body,...patch})}));
- return {lab,user,id,body,load,proof,seed,post,calls:()=>calls,setReply:value=>{reply=value;},close:()=>lab.close()};
+ return {lab,user,id,body,load,proof,seed,post,requests,calls:()=>calls,setReply:value=>{reply=value;},close:()=>lab.close()};
 }
 
 test('authoritative owner source binds quantities, forms, servings, flags and IDs before provider work',async()=>withEnv({OPENAI_API_KEY:'mock-only'},async()=>{
@@ -108,3 +109,31 @@ test('practical cooking rejects dry rice, unknown foods, implausible hydration, 
  for(const value of [{...actions,actions:[...actions.actions].reverse()},{...actions,actions:actions.actions.map(a=>({...a,minutes:0}))},{...actions,actions:actions.actions.map((a,i)=>i===1?{...a,ingredientIds:[5,5]}:a)},{...actions,prep_time_minutes:30}])assert.ok(c.pantryRecipeProblems(value,stew.ingredients,45,['Stovetop']).length);
  const text=c.renderPantryActions(actions,stew.ingredients,2).join(' ');assert.match(text,/medium-low/);assert.match(text,/165°F\/74°C/);assert.match(text,/only oil addition/);assert.doesNotMatch(text,/side salad|Serve with rice/);
 });
+
+test('recorded live prose is rejected; shared stages preserve IDs, timings and total-time checks',()=>{
+ const c=loader()('lib/pantry-recipe-contract.ts'),stages=c.pantryCookingStages(stew.ingredients);
+ assert.deepEqual(stages.map(s=>s.action),['chop','heat','saute','saute','mix','simmer','serve']);
+ assert.deepEqual(stages.map(s=>s.ingredientIds),[[1,2,3,4],[5],[2,3,5],[2,3,4,5],[0,1,6,7,8],[0,1,2,3,4,5,6,7,8],[0,1,2,3,4,5,6,7,8]]);
+ assert.deepEqual(stages.map(s=>[s.minMinutes,s.maxMinutes]),[[5,12],[1,2],[8,12],[1,2],[1,2],[15,20],[1,2]]);
+ for(const candidate of rejectedCook){const parsed=c.pantryActionSchema.safeParse(candidate);assert.equal(parsed.success,false);assert.equal(parsed.error.issues.filter(i=>i.path.at(-1)==='action').length,7);}
+ // Counterfactual test values only: never normalize rejected provider output in production.
+ const coded=rejectedCook.map(candidate=>({...candidate,actions:candidate.actions.map((a,i)=>({...a,action:stages[i].action}))}));
+ assert.deepEqual(c.pantryRecipeProblems(coded[0],stew.ingredients,45,['Stovetop']),[]);
+ assert.match(c.pantryRecipeProblems(coded[1],stew.ingredients,45,['Stovetop']).join(' '),/Elapsed preparation/);
+ assert.deepEqual(c.pantryRecipeProblems({...coded[1],prep_time_minutes:42},stew.ingredients,45,['Stovetop']),[]);
+});
+
+test('Cook correction explicitly requests enum codes and rejects both recorded invalid responses without rendering',async()=>withEnv({OPENAI_API_KEY:'mock-only'},async()=>{
+ const f=await setup();try{
+  f.setReply(rejectedCook);const response=await f.post({});assert.equal(response.status,422);const data=await response.json();assert.equal(data.steps,undefined);assert.equal(data.pantryActions,undefined);assert.equal(f.calls(),2);
+  const system=f.requests[0].messages[0].content,user=JSON.parse(f.requests[0].messages[1].content);
+  assert.match(system,/literal enum code/);assert.deepEqual(user.stages.map(s=>s.action),['chop','heat','saute','saute','mix','simmer','serve']);
+  const correction=f.requests[1].messages.at(-1).content;assert.match(correction,/actions\.0\.action/);assert.match(correction,/not a cooking sentence/);assert.doesNotMatch(correction,/positive ingredient prices/);
+ }finally{await f.close();}
+}));
+
+test('one mocked correction accepts compliant codes without changing ingredients, provenance or retry bounds',async()=>withEnv({OPENAI_API_KEY:'mock-only'},async()=>{
+ const f=await setup();try{
+  f.setReply([rejectedCook[0],actions]);const response=await f.post({});assert.equal(response.status,200,JSON.stringify(await response.clone().json()));const data=await response.json();assert.equal(f.calls(),2);assert.equal(data.steps.length,7);assert.equal(data.recipeProvenanceVersion,2);assert.deepEqual(data.ingredients,stew.ingredients.map(i=>i.amount+' '+i.name));
+ }finally{await f.close();}
+}));
