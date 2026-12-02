@@ -3,10 +3,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {openAttemptBudget,createBoundedProvider,prepareProviderRequest,measurementLimits} from './helpers/provider-attempt-budget.mjs';
+import {openAttemptBudget,createBoundedProvider,prepareProviderRequest,measurementLimits,cookLimits} from './helpers/provider-attempt-budget.mjs';
 function lab(){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mc-budget-'));fs.writeFileSync(path.join(dir,'attempts.json'),JSON.stringify({version:1,state:'prepared',attempts:[]}));const budget=openAttemptBudget(dir);return {dir,budget,close:()=>{assert.ok(path.resolve(dir).startsWith(path.resolve(os.tmpdir())+path.sep));fs.rmSync(dir,{recursive:true,force:true});}};}
 const input=model=>({model,response_format:{type:'json_object'},messages:[{role:'system',content:'Synthetic test only'},{role:'user',content:'Household two'}]});
 const ok=()=>Response.json({choices:[{message:{content:'{}'}}],usage:{prompt_tokens:10,completion_tokens:5,total_tokens:15}},{headers:{'x-request-id':'req_synthetic'}});
+
+test('Cook profile rejects all planning and a third recipe before dispatch; failed requests count and uncertainty freezes',async()=>{
+ for(const mode of ['success','failed','uncertain']){const l=lab();try{
+  fs.writeFileSync(path.join(l.dir,'attempts.json'),JSON.stringify({version:1,state:'prepared',limits:cookLimits,attempts:[]}));
+  const budget=openAttemptBudget(l.dir,cookLimits);budget.arm();let calls=0;
+  const handle=()=>createBoundedProvider({budget:openAttemptBudget(l.dir,cookLimits),transport:async()=>{calls++;if(mode==='uncertain')throw Error('fake timeout');return mode==='failed'?Response.json({error:{}},{status:400}):ok();}});
+  await assert.rejects(handle()(input('gpt-4.1')),/ATTEMPT_LIMIT/);assert.equal(calls,0);
+  if(mode==='uncertain'){await assert.rejects(handle()(input('gpt-6-luna')),/UNCERTAIN_PROVIDER_OUTCOME/);await assert.rejects(handle()(input('gpt-6-luna')),/UNCERTAIN_OR_ACTIVE/);assert.equal(calls,1);}
+  else{await handle()(input('gpt-6-luna'));await assert.rejects(handle()(input('gpt-4.1')),/ATTEMPT_LIMIT/);await handle()(input('gpt-6-luna'));await assert.rejects(handle()(input('gpt-6-luna')),/ATTEMPT_LIMIT/);assert.equal(calls,2);}
+  assert.throws(()=>budget.arm(),/NOT_FRESH/);budget.close();await assert.rejects(handle()(input('gpt-6-luna')),/NOT_ARMED/);
+ }finally{l.close();}}
+});
 
 test('measurement run denies every recipe and third planning attempt before dispatch, durably',async()=>{
  const l=lab();try{

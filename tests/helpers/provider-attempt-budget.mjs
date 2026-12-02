@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 
 export const providerLimits=Object.freeze({planning:3,recipe:2,total:5,inputBytes:32768,planningOutput:4096,recipeOutput:3500,responseBytes:2000000});
 export const measurementLimits=Object.freeze({...providerLimits,planning:2,recipe:0,total:2});
+export const cookLimits=Object.freeze({...providerLimits,planning:0,recipe:2,total:2});
 export const providerModels=Object.freeze({'gpt-4.1':'planning','gpt-6-luna':'recipe'});
 export class BudgetError extends Error {constructor(code){super(code);this.code=code;}}
 export function openAttemptBudget(directory,limits=providerLimits){

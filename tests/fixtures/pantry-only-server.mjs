@@ -7,22 +7,22 @@ import {writeFile,readFile} from 'node:fs/promises';
 import {generationPostgresLab} from '../helpers/generation-postgres-lab.mjs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
+import {reviewedStewActions} from './confirmed-stew.mjs';
 export function fixtureOriginAllowed(origin,pathname,offlineSix){
  return !origin||origin==='http://localhost:3052'||(offlineSix&&pathname==='/fixture/expire-plus'&&origin==='http://127.0.0.1:3053');
 }
 export function offlinePantryResult(body,six){
  let data;try{data=JSON.parse(body.messages.find(m=>m.role==='user').content);}catch{/* Planning prompts are plain text, for both Free and Plus models. */}
  if(Array.isArray(data?.ingredients)&&typeof data.maximumMinutes==='number'){
-  const ids=data.ingredients.map((_,i)=>i),minutes=data.ingredients.some(i=>/dry brown rice/i.test(i.name))?40:30;
-  return {prep_time_minutes:minutes+10,actions:[{action:'mix',ingredientIds:ids,minutes:5},{action:'simmer',ingredientIds:ids,minutes},{action:'serve',ingredientIds:ids,minutes:5}]};
+  return reviewedStewActions(data.ingredients);
  }
  const names={'Rice':'Dry white rice','Black beans':'Cooked black beans','Chickpeas':'Cooked chickpeas'};
  return {...six,meals:six.meals.map(m=>({...m,ingredients:m.ingredients.map(i=>({...i,name:names[i.name]??i.name}))}))};
 }
-export async function startPantryLab({providerHandler,providerSummary,pantry,receiptPath=process.env.MEALCADDIE_JOURNEY_RECEIPT,installSignalHandlers=true}={}){
+export async function startPantryLab({providerHandler,providerSummary,pantry,freeUserId,receiptPath=process.env.MEALCADDIE_JOURNEY_RECEIPT,installSignalHandlers=true}={}){
 const offlineSix=process.env.MEALCADDIE_OFFLINE_SIX_REPLAY==='1'&&!providerHandler;
 const six=offlineSix?JSON.parse(await readFile(new URL('./pantry-six-dinners.json',import.meta.url),'utf8')):null;
-const lab=await generationPostgresLab(),app='http://localhost:3052',state=new Map();
+const lab=await generationPostgresLab({freeUserId}),app='http://localhost:3052',state=new Map();
 const enc=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
 for(const p of lab.people){
  const head=enc({alg:'HS256',typ:'JWT'}),body=enc({sub:p.id,aud:'authenticated',role:'authenticated',email:p.email,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+7200});
@@ -40,7 +40,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Access-Control-Allow-Origin',app);res.setHeader('Access-Control-Allow-Headers','authorization,apikey,content-type,x-client-info,x-supabase-api-version,accept-profile,content-profile,prefer,range');res.setHeader('Access-Control-Allow-Methods','GET,POST,PATCH,OPTIONS');res.setHeader('Access-Control-Expose-Headers','Content-Range');
   if(req.method==='OPTIONS')return send(res,204,null);
   if(url.pathname==='/fixture'){
-   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end('<!doctype html><meta name="viewport" content="width=device-width"><title>Assignment 02 synthetic lab</title><h1>Synthetic Pantry Only journey</h1><p>'+(providerHandler?'Disposable PostgreSQL and synthetic Auth. LIVE provider requests have an owner-approved five-attempt maximum. Open Free only. No production data or emails.':'Disposable PostgreSQL, fake Auth and mock AI. No production data, external calls or emails.')+'</p>'+lab.people.filter(p=>!providerHandler||p.key==='free').map(p=>'<p><a href="'+app+'/planner#access_token='+p.token+'&refresh_token=lab-'+p.key+'&expires_in=7200&token_type=bearer&type=magiclink">Open synthetic '+p.key+'</a></p>').join(''));
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});return res.end('<!doctype html><meta name="viewport" content="width=device-width"><title>Assignment 02 synthetic lab</title><h1>Synthetic Pantry Only journey</h1><p>'+(providerHandler?'Disposable PostgreSQL and synthetic Auth. LIVE provider requests have the owner-approved durable attempt limits. Open Free only. No production data or emails.':'Disposable PostgreSQL, fake Auth and mock AI. No production data, external calls or emails.')+'</p>'+lab.people.filter(p=>!providerHandler||p.key==='free').map(p=>'<p><a href="'+app+'/planner#access_token='+p.token+'&refresh_token=lab-'+p.key+'&expires_in=7200&token_type=bearer&type=magiclink">Open synthetic '+p.key+'</a></p>').join(''));
   }
   if(url.pathname==='/fixture/status')return send(res,200,{syntheticOnly:!providerHandler,syntheticDataOnly:true,mockedProviderCalls:providerCalls,...(providerSummary?providerSummary():{externalCalls:0}),events:lab.events});
   if(offlineSix&&url.pathname==='/fixture/expire-plus'){

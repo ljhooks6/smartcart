@@ -22,8 +22,12 @@ import {
 } from "@/lib/meal-request-normalization";
 import { buildReplaceMealPrompts } from "@/lib/meal-prompt-builders";
 import { buildMealVarietyGuidance, mealTitles } from "@/lib/meal-variety";
+import {resolveRecipeProvenance,persistOrdinaryReplacement,RecipeProvenanceError} from "@/lib/recipe-provenance";
+import {replacementIngredientItems} from "@/lib/recipe-ingredients";
+import {cookingTimeLimitMinutes} from "@/lib/cooking-time";
 
 type ReplaceMealRequest = {
+  generationPlanId?:string;pantryPlanId?:string;sourceIngredients?:Array<{name:string;amount:string}>;sourceServings?:number;
   budget: number;
   diet: string;
   householdSize: number;
@@ -209,7 +213,7 @@ export async function POST(request: Request) {
 
   const paused=optionalMealPauseResponse(body);if(paused)return paused;
 
-  const {
+  let {
     budget,
     diet,
     householdSize,
@@ -227,12 +231,6 @@ export async function POST(request: Request) {
     recentRejectedMeals,
     availableEquipment,
   } = (body as Partial<ReplaceMealRequest>) ?? {};
-
-  const selectedEquipment =
-    Array.isArray(availableEquipment) && availableEquipment.length > 0
-      ? availableEquipment.join(", ")
-      : "Oven, Stovetop, Microwave";
-  const selectedEquipmentSet = buildEquipmentSet(availableEquipment);
 
   if (
     typeof budget !== "number" ||
@@ -261,6 +259,16 @@ export async function POST(request: Request) {
   if ("status" in membership) return NextResponse.json({ error: membership.error }, { status: membership.status });
   const safetyResponse=foodSafetyResponse({diet,avoidIngredients},true);if(safetyResponse)return safetyResponse;
   if(mealSourceMode==="pantry-only")return NextResponse.json({error:"Pantry Only replacement requires revalidating the complete measured week. Return to Plan to generate a new validated plan; your existing meals are unchanged."},{status:422});
+  let proof;
+  try{
+    const reference=body as ReplaceMealRequest;
+    proof=await resolveRecipeProvenance(membership.userId,{...reference,mealTitle:rejectedMealTitle,ingredients:reference.sourceIngredients,servings:reference.sourceServings??householdSize,maximumMinutes:cookingTimeLimitMinutes(prepTime)??undefined});
+    if(proof.pantryOnly)return NextResponse.json({code:"PANTRY_REPLACEMENT_RESTRICTED",error:"This is a verified Pantry Only plan. Regenerate the complete measured plan; changing the client mode cannot authorize a replacement."},{status:422});
+    if((proof.source.result.recipeReplacements?.length??0)>=40)return NextResponse.json({error:"Start a new plan before further replacements."},{status:409});
+    diet=proof.diet;avoidIngredients=proof.avoidIngredients;availableEquipment=proof.availableEquipment;
+    const originalSafety=foodSafetyResponse({diet,avoidIngredients},true);if(originalSafety)return originalSafety;
+  }catch(error){return NextResponse.json({error:error instanceof RecipeProvenanceError?error.message:"Meal verification is temporarily unavailable."},{status:error instanceof RecipeProvenanceError?error.status:503});}
+  const selectedEquipment=availableEquipment.join(", "),selectedEquipmentSet=buildEquipmentSet(availableEquipment);
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   const isPremiumReplacement = membership.plan === "plus";
   const cuisinePreference = isPremiumReplacement && typeof requestedCuisinePreference === "string" ? requestedCuisinePreference : "";
@@ -423,8 +431,13 @@ export async function POST(request: Request) {
     const candidateFailure=candidateOutputResponse({diet,avoidIngredients},parsed);if(candidateFailure)return candidateFailure;
     const dietarySafety = assessDiet(parsed, diet);
     if (dietarySafety.conflicts.length) return NextResponse.json({ error: "Known allergy conflict detected. Choose Replace again to generate another meal.", dietarySafety }, { status: 422 });
-    return NextResponse.json({ ...parsed, dietarySafety });
+    const replacement=replacementIngredientItems(parsed.ingredients);
+    if(parsed.prepTime>proof.maximumMinutes)return NextResponse.json({error:"Replacement exceeds the verified plan's cooking time."},{status:422});
+    if(replacement.some(i=>!i.amount))return NextResponse.json({error:"Replacement measurements need review. Existing meals are unchanged."},{status:422});
+    await persistOrdinaryReplacement(proof,{name:parsed.title,servings:householdSize,ingredients:replacement});
+    return NextResponse.json({ ...parsed, dietarySafety,generationPlanId:proof.planId });
   } catch (error) {
+    if(error instanceof RecipeProvenanceError)return NextResponse.json({code:error.code,error:error.message},{status:error.status});
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         {

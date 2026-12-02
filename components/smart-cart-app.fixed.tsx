@@ -78,7 +78,7 @@ type IngredientItem = {
 };
 
 type MealPlanItem = {
-  pantryOnly?:boolean;pantryPlanId?:string;pantrySnapshotAt?:string;pantryTimeLimit?:number;prep_time_minutes?:number;
+  pantryOnly?:boolean;pantryPlanId?:string;generationPlanId?:string;pantrySnapshotAt?:string;pantryTimeLimit?:number;prep_time_minutes?:number;
   dbId?: number | string;
   user_id: string;
   day: string;
@@ -109,6 +109,7 @@ type GenerateListResponse = {
   budget_summary: string;
   upgrade_available: boolean;
   desserts: Array<{
+    servings?:number;
     title: string;
     description: string;
     ingredients: IngredientItem[];
@@ -117,6 +118,7 @@ type GenerateListResponse = {
 };
 
 type ReplaceMealResponse = {
+  generationPlanId?:string;
   title: string;
   description: string;
   prepTime: number;
@@ -124,6 +126,7 @@ type ReplaceMealResponse = {
 };
 
 type ReplaceDessertResponse = {
+  generationPlanId?:string;
   title: string;
   description: string;
   ingredients: IngredientItem[];
@@ -928,6 +931,7 @@ export function SmartCartApp() {
 
   const {
     activeRecipe,
+    activeRecipeSource,
     activeRecipeMeal,
     closeRecipeModal,
     handleGetDessertRecipe,
@@ -1094,8 +1098,8 @@ export function SmartCartApp() {
   function handleGenerationCompleted(job: GenerationJob) {
     const raw=job.result as GenerateListResponse;
     const only=job.input.mealSourceMode==="pantry-only";
-    const metadata={pantryOnly:only,pantryPlanId:only?job.id:undefined,pantrySnapshotAt:only?job.created_at:undefined,pantryTimeLimit:cookingTimeLimitMinutes(job.input.prepTime)??240};
-    const data={...raw,...metadata,meals:raw.meals.map(m=>({...m,...metadata})),desserts:raw.desserts.map(d=>({...d,...metadata}))};
+    const metadata={generationPlanId:job.id,pantryOnly:only,pantryPlanId:only?job.id:undefined,pantrySnapshotAt:only?job.created_at:undefined,pantryTimeLimit:cookingTimeLimitMinutes(job.input.prepTime)??240};
+    const data={...raw,...metadata,meals:raw.meals.map(m=>({...m,...metadata})),desserts:raw.desserts.map(d=>({...d,...metadata,servings:job.input.householdSize}))};
     const required=new Set([...raw.meals,...raw.desserts].flatMap(m=>m.ingredients??[]).map(i=>getIngredientKey(i.name)));
     if(only){if(activePantry.record?.planId!==job.id)activePantry.start(job.id,job.created_at,(job.input.pantryInventory??[]).filter(e=>required.has(getIngredientKey(e.name))),newPantryRequest.current!==null&&Date.parse(job.created_at)>=newPantryRequest.current-1000);}else activePantry.reset();
     newPantryRequest.current=null;
@@ -1188,6 +1192,7 @@ export function SmartCartApp() {
         headers: await getMealRequestHeaders(user?.id),
         body: JSON.stringify({
           rejectedDessertTitle: dessert.title,
+          generationPlanId:pantryMealMetadata(dessert).generationPlanId,pantryPlanId:pantryMealMetadata(dessert).pantryPlanId,sourceIngredients:dessert.ingredients,sourceServings:dessert.servings,
           avoidIngredients: safeTrim(formState.avoidIngredients),
           availableEquipment: formState.availableEquipment,
           prepTime: formState.prepTime,
@@ -1220,7 +1225,7 @@ export function SmartCartApp() {
           desserts: current.desserts.map((currentDessert, dessertIndex) =>
             dessertIndex === index
               ? {
-                  title: data.title,
+                  title: data.title,generationPlanId:data.generationPlanId,servings:Number(formState.householdSize),
                   description: data.description,
                   ingredients: data.ingredients,
                   imageUrl: data.imageUrl,
@@ -1239,7 +1244,7 @@ export function SmartCartApp() {
             ? {
                 ...savedDessert,
                 day: `Sweet Treat ${index + 1}`,
-                name: data.title,
+                name: data.title,generationPlanId:data.generationPlanId,
                 notes: "",
                 description: data.description,
                 dietaryRestrictions: formState.diet,
@@ -1254,7 +1259,7 @@ export function SmartCartApp() {
         setActiveRecipeMeal({
           user_id: safeTrim(user?.id),
           day: `Sweet Treat ${index + 1}`,
-          name: data.title,
+          name: data.title,generationPlanId:data.generationPlanId,
           servings: Number(formState.householdSize) || 2,
           notes: data.description,
           ingredients: data.ingredients,
@@ -1598,7 +1603,7 @@ export function SmartCartApp() {
       user_id: safeTrim(user?.id),
       day: `Sweet Treat ${index + 1}`,
       name: dessert.title,
-      servings: Number(formState.householdSize) || 2,
+      servings: dessert.servings ?? (Number(formState.householdSize) || 2),
       notes: "",
       description: dessert.description,
       dietaryRestrictions: formState.diet,
@@ -1925,6 +1930,7 @@ export function SmartCartApp() {
       name: resolvedName,
       pantryOnly:record&&"pantryOnly" in record?!!record.pantryOnly:undefined,
       pantryPlanId:record&&"pantryPlanId" in record?String(record.pantryPlanId??"")||undefined:undefined,
+      generationPlanId:record&&"generationPlanId" in record?String(record.generationPlanId??"")||undefined:undefined,
       pantrySnapshotAt:record&&"pantrySnapshotAt" in record?String(record.pantrySnapshotAt??"")||undefined:undefined,
       pantryTimeLimit:record&&"pantryTimeLimit" in record?Number(record.pantryTimeLimit)||undefined:undefined,
       servings:
@@ -2247,6 +2253,7 @@ export function SmartCartApp() {
             householdSize,
             combinedPantryItems: combinedPantryItems.join(", "),
             rejectedMealTitle: meal.name,
+            generationPlanId:meal.generationPlanId,pantryPlanId:meal.pantryPlanId,sourceIngredients:meal.ingredients,sourceServings:meal.servings,
             mealSourceMode: formState.mealSourceMode,
             mealType: getMealKind(meal),
             prepTime: formState.prepTime,
@@ -2274,8 +2281,8 @@ export function SmartCartApp() {
       const replacementMeal: MealPlanItem = {
         user_id: safeTrim(meal.user_id) || safeTrim(user?.id),
         day: meal.day,
-        name: data.title,
-        servings: meal.servings,
+        name: data.title,generationPlanId:data.generationPlanId,
+        servings: householdSize,
         description: data.description,
         dietaryRestrictions: formState.diet,
         notes: `Approx. prep time: ${data.prepTime} minutes.`,
@@ -2784,6 +2791,7 @@ export function SmartCartApp() {
         userId={safeTrim(user?.id)}
         onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => meal.day === activeRecipeMeal.day && meal.name === activeRecipeMeal.name) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
         activeRecipe={activeRecipe}
+        activeRecipeSource={activeRecipeSource}
         activeRecipeMeal={activeRecipeMeal}
         onClose={closeRecipeModal}
         recipeError={recipeError}

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {loader,withEnv} from './helpers/load-ts.mjs';
 import {offlinePantryResult,fixtureOriginAllowed} from './fixtures/pantry-only-server.mjs';
+import {stew,actions} from './fixtures/confirmed-stew.mjs';
+import {verifiedRecipeFixture} from './helpers/verified-recipe-fixture.mjs';
 const load=loader(),recovery=load('lib/active-plan-pantry.ts'),forms=load('lib/pantry-preparation.ts'),contract=load('lib/pantry-recipe-contract.ts');
 const original=JSON.parse(readFileSync(new URL('./fixtures/pantry-six-dinners.json',import.meta.url),'utf8'));
 const at='2026-11-24T20:00:00Z';
@@ -13,7 +15,7 @@ const clarified=original.meals.map(m=>({...m,ingredients:m.ingredients.map(i=>({
 test('offline browser fixture distinguishes planning from Cook by contract, including the shared Plus model',()=>{
  const before=JSON.stringify(original);
  for(const model of ['gpt-4.1','gpt-6.1-sol'])assert.equal(offlinePantryResult({model,messages:[{role:'user',content:'Household Size: 2; synthetic planning prompt'}]},original).meals.length,6);
- for(const model of ['gpt-6-luna','gpt-6.1-sol'])assert.equal(offlinePantryResult({model,messages:[{role:'user',content:JSON.stringify({ingredients:clarified[0].ingredients,maximumMinutes:60})}]},original).actions.length,3);
+ for(const model of ['gpt-6-luna','gpt-6.1-sol'])assert.equal(offlinePantryResult({model,messages:[{role:'user',content:JSON.stringify({ingredients:stew.ingredients,maximumMinutes:60})}]},original).actions.length,7);
  assert.equal(JSON.stringify(original),before);
 });
 test('disposable expiration form accepts its own origin without expanding application RPC origins',()=>{
@@ -57,9 +59,7 @@ test('six actual candidate dinners replay with explicit, separately confirmed fo
  });
 });
 
-const ingredients=clarified[0].ingredients;
-const ids=ingredients.map((_,i)=>i);
-const actions={prep_time_minutes:40,actions:[{action:'mix',ingredientIds:ids,minutes:5},{action:'simmer',ingredientIds:ids,minutes:30},{action:'serve',ingredientIds:ids,minutes:5}]};
+const ingredients=stew.ingredients;
 test('structured contract cannot carry extra foods, changed amounts/forms or raw prose; renders only planned references',()=>{
  assert.deepEqual(contract.pantryRecipeProblems(actions,ingredients,60,['Stovetop']),[]);
  const steps=contract.renderPantryActions(actions,ingredients,2).join(' ');assert.match(steps,/2 portions/);assert.doesNotMatch(steps,/kimchi/);
@@ -72,10 +72,10 @@ test('structured route preserves safety, stock, current forms and exact recipe i
  let calls=0;
  class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify(actions)}}]};}}};}
  await withEnv({OPENAI_API_KEY:'mock-only'},async()=>{
-  const api=loader({openai:Provider,'@/lib/product-access':{requireProductAccess:async()=>null},'@/lib/legal-agreements':{requireAgreements:async()=>null},'@/lib/server-membership':{getRequestMembership:async()=>({plan:'free',userId:'one'})},'@/lib/beta-pilot-ai':{pilotAIBudget:async()=>null}})('app/api/get-recipe/route.ts');
+  const api=loader({openai:Provider,'@/lib/recipe-provenance':verifiedRecipeFixture,'@/lib/product-access':{requireProductAccess:async()=>null},'@/lib/legal-agreements':{requireAgreements:async()=>null},'@/lib/server-membership':{getRequestMembership:async()=>({plan:'free',userId:'one'})},'@/lib/beta-pilot-ai':{pilotAIBudget:async()=>null}})('app/api/get-recipe/route.ts');
   const body={mealTitle:'Test',servings:2,ingredients,pantryOnly:true,pantryPlanId:'plan',maximumMinutes:60,pantryInventory:inventory,availableEquipment:['Stovetop'],diet:'No preference'};
   const req=body=>new Request('http://localhost/api/get-recipe',{method:'POST',body:JSON.stringify(body)});
-  const response=await api.POST(req(body)),data=await response.json();assert.equal(response.status,200,JSON.stringify(data));assert.equal(calls,1);assert.equal(data.pantryContractVersion,1);
+  const response=await api.POST(req(body)),data=await response.json();assert.equal(response.status,200,JSON.stringify(data));assert.equal(calls,1);assert.equal(data.pantryContractVersion,2);
   assert.deepEqual(data.ingredients,ingredients.map(i=>i.amount+' '+i.name));
   for(const patch of [{diet:'Milk allergy'},{pantryInventory:[]},{pantryInventory:inventory.map(i=>({...i,quantity:0}))},{pantryInventory:inventory.map(i=>i.name==='Dry white rice'?{...i,name:'Rice'}:i)}]){
    const r=await api.POST(req({...body,...patch}));assert.equal(r.status,422);assert.equal(calls,1);
@@ -108,7 +108,7 @@ test('active-plan hook requires fresh confirmation after reload, owner changes a
 
 test('pantry metadata survives saved dessert/Vault JSON; stale or malformed metadata cannot authorize legacy recipes',()=>{
  const {pantryMealMetadata}=load('lib/pantry-meal-metadata.ts');
- const data={pantryOnly:true,pantryPlanId:'job-one',pantrySnapshotAt:at,pantryTimeLimit:60};
+ const data={pantryOnly:true,pantryPlanId:'job-one',generationPlanId:'job-one',pantrySnapshotAt:at,pantryTimeLimit:60};
  assert.deepEqual(pantryMealMetadata(JSON.parse(JSON.stringify(data))),data);
  const invalid=pantryMealMetadata({pantryOnly:'true',pantryPlanId:3,pantrySnapshotAt:'invalid',pantryTimeLimit:999});assert.ok(Object.values(invalid).every(v=>v===undefined));
  const value=recovery.newActivePantry('one','job-one',at,inventory);

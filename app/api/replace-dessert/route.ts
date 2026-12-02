@@ -10,9 +10,12 @@ import { z } from "zod";
 import { getRequestMembership } from "@/lib/server-membership";
 import { equipmentViolations, ingredientViolations, pantryViolations } from "@/lib/ai-food-constraints";
 import { generateValidatedFood } from "@/lib/validated-food-generation";
+import {resolveRecipeProvenance,persistOrdinaryReplacement,RecipeProvenanceError} from "@/lib/recipe-provenance";
+import {cookingTimeLimitMinutes} from "@/lib/cooking-time";
 
 export const maxDuration = 150;
 const requestSchema = z.object({
+  generationPlanId:z.string().max(180).optional(),pantryPlanId:z.string().max(180).optional(),sourceServings:z.number().int().positive().optional(),sourceIngredients:z.array(z.object({name:z.string(),amount:z.string()})).max(200).optional(),
   rejectedDessertTitle: z.string().trim().min(1).max(500), budget: z.number().finite().positive(),
   diet: z.string().max(6000).optional(), householdSize: z.number().int().positive().max(50).optional(),
   combinedPantryItems: z.string().max(15000).default(""),
@@ -39,7 +42,14 @@ export async function POST(request: Request) {
   if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: "Recipe service is unavailable." }, { status: 503 });
   const safetyResponse=foodSafetyResponse(input.data,true);if(safetyResponse)return safetyResponse;
   if(input.data.mealSourceMode==="pantry-only")return NextResponse.json({error:"Pantry Only treats must be regenerated with the complete measured plan. No replacement or pantry deduction was made."},{status:422});
-  const data = input.data;
+  let proof;
+  try{
+    proof=await resolveRecipeProvenance(membership.userId,{...input.data,mealTitle:input.data.rejectedDessertTitle,ingredients:input.data.sourceIngredients,servings:input.data.sourceServings??input.data.householdSize,maximumMinutes:cookingTimeLimitMinutes(input.data.prepTime)??undefined});
+    if(proof.pantryOnly)return NextResponse.json({code:"PANTRY_REPLACEMENT_RESTRICTED",error:"Regenerate the complete verified Pantry Only plan; its mode cannot be changed by the client."},{status:422});
+    if((proof.source.result.recipeReplacements?.length??0)>=40)return NextResponse.json({error:"Start a new plan before further replacements."},{status:409});
+  }catch(error){return NextResponse.json({error:error instanceof RecipeProvenanceError?error.message:"Meal verification is temporarily unavailable."},{status:error instanceof RecipeProvenanceError?error.status:503});}
+  const data = {...input.data,prepTime:`Under ${proof.maximumMinutes} mins`,diet:proof.diet,avoidIngredients:proof.avoidIngredients,availableEquipment:proof.availableEquipment};
+  const originalSafety=foodSafetyResponse(data,true);if(originalSafety)return originalSafety;
   const system = `You are a precise, creative dessert planner replacing one rejected dessert.
 Consider bakery-style blondies, brownies with justified swirls, fruit-streusel muffins, cookie bars, sweet breads, rolls, cobblers and chilled desserts. Match fillings and textures to the actual ingredients; never invent garnishes. Descriptions describe the finished dessert rather than cooking commands. Return exactly one practical dessert for the requested household, changing category or flavor when possible. Obey diet, excluded ingredients, available equipment, and prep-time preference. Do not suggest excluded ingredients, optional additions, or unavailable appliances.
 ${data.mealSourceMode === "pantry-only" ? "Only use exact ingredient names from the pantry list. Water is the only permitted addition. Do not substitute varieties or add store ingredients." : "Prefer pantry ingredients; reasonable store additions are allowed."}
@@ -57,6 +67,7 @@ Return only JSON: {"title":"string","description":"string","ingredients":[{"name
       },
     });
     const candidateFailure=candidateOutputResponse(data,result);if(candidateFailure)return candidateFailure;
-    return NextResponse.json({ ...result, dietarySafety: assessDiet(result, data.diet) });
-  } catch { return NextResponse.json({ error: "We couldn't find a treat that meets your preferences. Please try again." }, { status: 502 }); }
+    await persistOrdinaryReplacement(proof,{title:result.title,servings:data.householdSize??2,ingredients:result.ingredients});
+    return NextResponse.json({ ...result,generationPlanId:proof.planId, dietarySafety: assessDiet(result, data.diet) });
+  } catch(error) { return error instanceof RecipeProvenanceError?NextResponse.json({code:error.code,error:error.message},{status:error.status}):NextResponse.json({ error: "We couldn't find a treat that meets your preferences. Please try again." }, { status: 502 }); }
 }

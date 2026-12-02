@@ -10,6 +10,7 @@ import {generationPostgresLab} from './helpers/generation-postgres-lab.mjs';
 import {loader,withEnv} from './helpers/load-ts.mjs';
 import {createBoundedProvider,openAttemptBudget} from './helpers/provider-attempt-budget.mjs';
 import {authorizeLocalJob,measuredFixture,inventoryKey} from './helpers/local-real-provider-scope.mjs';
+import {stew,reviewedStewActions} from './fixtures/confirmed-stew.mjs';
 
 test('fixture scope accepts reviewed garlic-clove identity but not garlic powder or altered stock',()=>{
  const item=name=>[{name,quantity:12,unit:'clove',status:'owned'}];
@@ -23,10 +24,10 @@ test('actual SDK and worker cross the bounded bridge; stock, persistence and rec
  fs.writeFileSync(path.join(dir,'attempts.json'),JSON.stringify({version:1,state:'prepared',attempts:[]}));const budget=openAttemptBudget(dir);budget.arm();let simulatedUpstream=0;
  const forms={Rice:'Dry white rice','Black beans':'Cooked black beans',Chickpeas:'Cooked chickpeas'};
  const fixture=measuredFixture.map(([name,...rest])=>[forms[name]??name,...rest]);
- const meal={name:'Chickpea Rice Skillet',day:'Day 1',servings:2,description:'Tender rice and chickpeas with sweet onion. Synthetic recipe fixture.',prep_time_minutes:30,ingredients:[{name:'Dry white rice',amount:'1 cup',price:0},{name:'Cooked chickpeas',amount:'1 cup',price:0},{name:'Water',amount:'2 cups',price:0},{name:'Olive oil',amount:'1 tbsp',price:0},{name:'Onions',amount:'1',price:0}]};
+ const meal=stew;
  const handle=createBoundedProvider({budget,authorize:prepared=>authorizeLocalJob({budget,lab,prepared,fixture}),transport:async request=>{
   simulatedUpstream++;
-  const result=request.model==='gpt-4.1'?{meals:[meal],desserts:[],estimated_total_cost:0,budget_summary:'Synthetic measured stock',upgrade_available:false}:{prep_time_minutes:30,actions:[{action:'mix',ingredientIds:[0,1,2,3,4],minutes:5},{action:'simmer',ingredientIds:[0,1,2,3,4],minutes:20},{action:'serve',ingredientIds:[0,1,2,3,4],minutes:5}]};
+  const result=request.model==='gpt-4.1'?{meals:[meal],desserts:[],estimated_total_cost:0,budget_summary:'Synthetic measured stock',upgrade_available:false}:reviewedStewActions(meal.ingredients);
   return Response.json({id:'mock_'+randomUUID(),object:'chat.completion',model:request.model,choices:[{index:0,message:{role:'assistant',content:JSON.stringify(result)},finish_reason:'stop'}],usage:{prompt_tokens:100,completion_tokens:100,total_tokens:200}},{headers:{'x-request-id':'req_mock'}});
  }});
  const server=http.createServer(async(req,res)=>{try{let text='';for await(const c of req)text+=c;const answer=await handle(JSON.parse(text));res.writeHead(answer.status,{'Content-Type':'application/json'});res.end(JSON.stringify(answer.body));}catch(error){gateErrors.push(error.code||error.constructor.name);res.writeHead(403,{'Content-Type':'application/json'});res.end(JSON.stringify({error:{message:error.code||'LOCAL_GATE'}}));}});

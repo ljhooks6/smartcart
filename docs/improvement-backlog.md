@@ -2,6 +2,15 @@
 
 Recommendations found during normal development. These are **not approved work** and do not amend the product roadmap. The owner decides what to approve and prioritize. Record evidence, affected tiers, complexity, priority, dependencies, risks and ongoing costs; distinguish confirmed issues from hypotheses. Avoid repeating previously recorded findings.
 
+## IMP-009 — Expand and test explicit Pantry Only cooking methods
+
+- **Status:** Proposed during Assignment 02I; no broader method library implemented.
+- **Confirmed problem:** Compatible units and an action schema do not establish grain hydration, raw-protein doneness, technique or practical portions. The current candidate deliberately restricts Cook to one bounded vegetable/cooked-legume stew method; several accepted plan suggestions still lack a supported Cook method.
+- **Recommendation / user benefit:** Review a small set of explicit product/form-specific methods with physical cooking tests, complete quantified ingredients and realistic household yields. Consider rendering fully deterministic reviewed methods without an unnecessary AI call when all required instructions are already fixed. This could improve useful coverage, reliability and cost; the benefit of the proposed workflow is not yet measured.
+- **Complexity:** High for coverage and physical validation; Low to Medium for avoiding redundant requests in an already reviewed deterministic method. **Priority:** High. **Benefits:** Free and Plus.
+- **Dependencies:** Owner prioritization, supported food forms/equipment, reliable reference directions, recipe development and physical tests, provenance/cache compatibility, and separate approval for any external reviewer or paid work. Preserve dietary restrictions; this proposal does not activate PR #9.
+- **Risks / ongoing costs:** Overgeneralized methods could imply unsupported safety or yield guarantees. Reference maintenance and cooking/review time are ongoing costs; external services are not purchased. Deterministic rendering may reduce provider usage, but no savings are promised before implementation and measurement. See `docs/assignment02i-cook-reliability.md`.
+
 ## IMP-001 — Consolidate repeated general safety guidance in Plan
 
 - **Status:** Proposed; awaiting owner consideration. Not implemented in PR #8.
