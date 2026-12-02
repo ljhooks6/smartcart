@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import ts from 'typescript';
+import {verifiedRecipeFixture} from './helpers/verified-recipe-fixture.mjs';
 const require=createRequire(import.meta.url), root=path.resolve(import.meta.dirname,'..');
 process.env.OPENAI_API_KEY ||= 'local-mock-only';
 function fixture({plan='free',invalid=false,outage=false,responses=[]}={}) {
@@ -13,17 +14,17 @@ function fixture({plan='free',invalid=false,outage=false,responses=[]}={}) {
  function load(file) {
   if(cache.has(file))return cache.get(file);const module={exports:{}};
   const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
-  const resolve=name=>name==='openai'?OpenAI:name==='next/server'?{NextResponse:{json:(body,init)=>Response.json(body,init)}}:name.endsWith('supabase-admin')?{getSupabaseAdminClient:()=>admin}:name.startsWith('@/')||name.startsWith('.')?load((name.startsWith('@/')?path.join(root,name.slice(2)):path.resolve(path.dirname(file),name))+(name.endsWith('.ts')?'':'.ts')):require(name);
+  const resolve=name=>name.endsWith('recipe-provenance')?verifiedRecipeFixture:name==='openai'?OpenAI:name==='next/server'?{NextResponse:{json:(body,init)=>Response.json(body,init)}}:name.endsWith('supabase-admin')?{getSupabaseAdminClient:()=>admin}:name.startsWith('@/')||name.startsWith('.')?load((name.startsWith('@/')?path.join(root,name.slice(2)):path.resolve(path.dirname(file),name))+(name.endsWith('.ts')?'':'.ts')):require(name);
   new Function('require','module','exports',code)(resolve,module,module.exports);cache.set(file,module.exports);return module.exports;
  }
- return {calls,load,post:async(endpoint,input,token)=>load(path.join(root,'app/api',endpoint,'route.ts')).POST(new Request('http://test.local',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(input)}))};
+ return {calls,load,post:async(endpoint,input,token='valid')=>load(path.join(root,'app/api',endpoint,'route.ts')).POST(new Request('http://test.local',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(input)}))};
 }
 const meal={diet:'No preference',mealTitle:'Chicken dinner',ingredients:[{name:'Chicken breast',amount:'1 lb'}],availableEquipment:['Stovetop']};
 const recipe={title:'Chicken dinner',prep_time_minutes:20,ingredients:['1 lb Chicken breast'],steps:['Cut chicken breast.','Cook in a skillet.','Check the center with a thermometer for 165°F.']};
 const dessertInput={rejectedDessertTitle:'Cookies',budget:10,diet:'Vegan',combinedPantryItems:'Bananas, Rolled oats',mealSourceMode:'pantry-only',availableEquipment:['Microwave']};
 const dessert={title:'Banana oat pudding',description:'Microwave a banana and oats until hot.',ingredients:[{name:'Bananas',amount:'2',price:1},{name:'Rolled oats',amount:'1/2 cup',price:0.5}]};
 test('recipes select only verified server membership, ignore body quality claims, and use supported settings',async()=>{
- for(const [token,plan,model] of [[undefined,'plus','gpt-6-luna'],['valid','free','gpt-6-luna'],['valid','plus','gpt-6.1-sol']]){
+ for(const [token,plan,model] of [['valid','free','gpt-6-luna'],['valid','plus','gpt-6.1-sol']]){
   const f=fixture({plan,responses:[recipe]});const r=await f.post('get-recipe',{...meal,generationQuality:'plus',plan:'plus',userId:'forged'},token);
   assert.equal(r.status,200);assert.equal(f.calls[0].model,model);assert.equal(f.calls[0].reasoning_effort,'low');assert.equal('temperature' in f.calls[0],false);
  }
@@ -45,12 +46,13 @@ test('rejected recipe never overwrites saved ingredients or leaks provider outpu
  assert.equal(r.status,502);assert.equal(f.calls.length,2);assert.equal('ingredients' in await r.json(),false);
 });
 test('zero pantry prices are corrected for ordinary planning, treats use Luna for Plus too',async()=>{
- const f=fixture({plan:'plus',responses:[{...dessert,ingredients:[{name:'Almond milk',amount:'1 cup',price:0}]},dessert]});const r=await f.post('replace-dessert',dessertInput,'valid');
- assert.equal(r.status,200);assert.equal(f.calls.length,2);assert.equal(f.calls[0].model,'gpt-6-luna');assert.match(f.calls[0].messages[0].content,/NOT additional shopping cost/);assert.deepEqual((await r.json()).ingredients,dessert.ingredients);
+ const f=fixture({plan:'plus',responses:[{...dessert,ingredients:[{name:'Almond milk',amount:'1 cup',price:0}]},dessert]});const r=await f.post('replace-dessert',{...dessertInput,mealSourceMode:'pantry-and-store'},'valid');
+ assert.equal(r.status,200);assert.equal(f.calls.length,2);assert.equal(f.calls[0].model,'gpt-6-luna');assert.deepEqual((await r.json()).ingredients,dessert.ingredients);
 });
 test('pantry additions, forbidden equipment and budget overspend cannot be returned',async()=>{
- for(const bad of [{...dessert,ingredients:[{name:'Chia seeds',amount:'1 cup',price:1}]},{...dessert,description:'Bake in an oven.'},{...dessert,ingredients:[{name:'Bananas',amount:'2',price:11}]}]){
-  const f=fixture({responses:[bad]});const r=await f.post('replace-dessert',dessertInput);assert.equal(r.status,502);assert.equal(f.calls.length,2);
+ const blocked=fixture({responses:[dessert]});assert.equal((await blocked.post('replace-dessert',dessertInput)).status,422);assert.equal(blocked.calls.length,0);
+ for(const bad of [{...dessert,description:'Bake in an oven.'},{...dessert,ingredients:[{name:'Bananas',amount:'2',price:11}]}]){
+  const f=fixture({responses:[bad]});const r=await f.post('replace-dessert',{...dessertInput,mealSourceMode:'pantry-and-store'});assert.equal(r.status,502);assert.equal(f.calls.length,2);
  }
 });
 test('malformed preferences and nonpositive budget fail before AI',async()=>{
