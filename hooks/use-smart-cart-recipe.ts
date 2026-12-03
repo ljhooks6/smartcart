@@ -54,27 +54,46 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
   const [activeRecipeMeal, setActiveRecipeMeal] = useState<MealPlanItem | null>(null);
   const [recipeError, setRecipeError] = useState<string | null>(null);
   const [recipeLoadingMeal, setRecipeLoadingMeal] = useState<string | null>(null);
+  const [checkedSource,setCheckedSource]=useState<string|null>(null);
+  const [checkedOwner,setCheckedOwner]=useState<string|null>(null);
+  const currentOwner=useRef(userId);currentOwner.current=userId;
+  const cacheOwner=useRef(userId);
 
   // A recipe generated under different restrictions must not bypass new checks.
   const preferenceKey = JSON.stringify(["food-quality-v2", diet, avoidIngredients, availableEquipment]);
   const sourceFor = useCallback((meal: MealPlanItem) => `${getRecipeSourceKey(meal)}::${preferenceKey}`, [preferenceKey]);
   const activeRecipe = useMemo(
-    () => (activeRecipeMeal && recipeSources.current[activeRecipeMeal.name] === sourceFor(activeRecipeMeal)
+    () => (activeRecipeMeal && checkedOwner===userId && checkedSource === sourceFor(activeRecipeMeal) && recipeSources.current[activeRecipeMeal.name] === sourceFor(activeRecipeMeal)
       ? recipeCache[activeRecipeMeal.name]
       : undefined),
-    [activeRecipeMeal, recipeCache, sourceFor],
+    [activeRecipeMeal, recipeCache, sourceFor,checkedSource,checkedOwner,userId],
   );
 
   async function fetchRecipeForMeal(meal: MealPlanItem) {
+    setCheckedSource(null);
+    const expectedOwner=userId;
+    if(meal.user_id&&meal.user_id!==expectedOwner){setRecipeError("Your account changed. Reopen this meal from your current account.");return null;}
     const sourceKey = sourceFor(meal);
-    if (recipeCache[meal.name] && recipeSources.current[meal.name] === sourceKey) {
+    const storageKey = recipeStorageKey(userId);
+    const remembered = normalizeSavedRecipes(loadStoredJson(storageKey)).find(item => item.source === sourceKey);
+    const cached=cacheOwner.current===expectedOwner&&recipeCache[meal.name]&&recipeSources.current[meal.name]===sourceKey;
+    const checkVersion=++requestVersion.current;
+    // Cached instructions still require a fresh current-household check. This
+    // adds no job-retention/provenance requirement to ordinary or Vault recipes.
+    if(cached||remembered)try {
+      const check=await fetch("/api/get-recipe",{method:"POST",headers:await getMealRequestHeaders(userId||undefined),body:JSON.stringify({verifyHouseholdOnly:true,mealTitle:meal.name,diet,avoidIngredients,availableEquipment,originalDietaryRestrictions:meal.dietaryRestrictions,servings:meal.servings,ingredients:meal.ingredients?.length?meal.ingredients:undefined})});
+      const checked=await check.json();
+      if(checkVersion!==requestVersion.current||currentOwner.current!==expectedOwner)return null;
+      if(!check.ok||!checked.verified){setRecipeError(checked.error||"Your current kitchen restrictions could not be checked.");setRecipeLoadingMeal(null);return null;}
+      setCheckedSource(sourceKey);
+      setCheckedOwner(expectedOwner);
+    }catch{if(checkVersion===requestVersion.current)setRecipeError("Your current kitchen restrictions could not be checked. Saved content is unchanged.");return null;}
+    if (cached) {
       setRecipeError(null);
       setRecipeLoadingMeal(null);
       return recipeCache[meal.name];
     }
 
-    const storageKey = recipeStorageKey(userId);
-    const remembered = normalizeSavedRecipes(loadStoredJson(storageKey)).find(item => item.source === sourceKey);
     if (remembered) {
       setRecipeError(null);
       setRecipeLoadingMeal(null);
@@ -102,7 +121,7 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
       });
 
       const data = (await response.json()) as RecipeResponse & { error?: string };
-      if (version !== requestVersion.current) return null;
+      if (version !== requestVersion.current||currentOwner.current!==expectedOwner) return null;
 
       if (!response.ok) {
         setRecipeError(`Error ${response.status}: ${data.error || "Request failed."}`);
@@ -120,6 +139,9 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
       saveStoredJson(storageKey, rememberRecipe(normalizeSavedRecipes(loadStoredJson(storageKey)), { source: sourceKey, recipe: recipeData, progress: { ingredients: [], steps: [] } }));
 
       recipeSources.current[meal.name] = sourceKey;
+      setCheckedSource(sourceKey);
+      setCheckedOwner(expectedOwner);
+      cacheOwner.current=expectedOwner;
       setRecipeCache((current) => ({
         ...current,
         [meal.name]: recipeData,
@@ -161,6 +183,9 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
 
   const requestVersion = useRef(0);
   const resetRecipeState = useCallback(() => {
+    setCheckedSource(null);
+    setCheckedOwner(null);
+    cacheOwner.current=currentOwner.current;
     requestVersion.current += 1;
     recipeSources.current = {};
     setRecipeCache({});

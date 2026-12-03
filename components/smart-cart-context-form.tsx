@@ -28,6 +28,10 @@ type SmartCartFormState = {
 };
 
 type SmartCartContextFormProps = {
+  effectiveDiet?:string;
+  settingsReady?:boolean;
+  settingsNotice?:string;
+  onRetrySettings?:()=>void;
   pantryEntries?:PantryEntry[];
   onPantryEntriesChange?:(entries:PantryEntry[])=>void;
   pantryRequirements?:GroceryListItem[];
@@ -59,6 +63,7 @@ type SmartCartContextFormProps = {
 
 export function SmartCartContextForm({
   adventureLevelOptions,
+  effectiveDiet,settingsReady=true,settingsNotice,onRetrySettings,
   pantryEntries=[],onPantryEntriesChange=()=>{},pantryRequirements=[],
   step = 0,
   onStepChange,
@@ -104,6 +109,8 @@ export function SmartCartContextForm({
     if (isLoading) return;
     if (step < 5) {
       go(step + 1);
+    } else if (!settingsReady) {
+      return;
     } else if (!validBudget || !validSize) {
       go(validBudget ? 1 : 0);
     } else {
@@ -120,7 +127,7 @@ export function SmartCartContextForm({
     {step > 0 ? <nav className="my-2 flex flex-wrap gap-x-3" aria-label="Earlier planning steps">
       {steps.slice(0, step).map((label, index) => <button key={label} type="button" disabled={isLoading} className="min-h-11 text-sm font-semibold text-pine underline" onClick={() => go(index)}>{label}</button>)}
     </nav> : null}
-    <form className="mt-4 space-y-4" id={id} onSubmit={advance}>
+    {settingsNotice ? <div role="status" className="mt-3 rounded-xl border border-pine/20 p-3 text-sm"><p>{settingsNotice}</p>{!settingsReady&&onRetrySettings?<button type="button" onClick={onRetrySettings} className="min-h-11 font-semibold underline">Retry settings check</button>:null}</div>:null}<p className="mt-3 text-sm">Weekly choices below are separate from <Link href="/account/onboarding?edit=1&next=%2Fplanner" className="font-semibold underline">Edit kitchen preferences</Link>. Current household restrictions always apply; saved meals are unchanged.</p><form className="mt-4 space-y-4" id={id} onSubmit={advance}>
       {step === 0 ? <>
         <p className="text-sm">Set a target for your selected dinners and any sweet treats. Store prices may be unavailable.</p>
           <label className="space-y-2">
@@ -297,7 +304,7 @@ export function SmartCartContextForm({
           <dt>Weekly budget</dt><dd>{validBudget ? "$" + formState.budget : "Needs a budget"}</dd>
           <dt>Servings per dinner</dt><dd>{validSize ? size : "Needs a household size"}</dd>
           <dt>Preferences</dt><dd>{formState.prepTime} · {formState.adventureLevel}{isPlusMember && formState.cuisinePreference ? ` · ${formState.cuisinePreference}` : ""}</dd>
-          <dt>Dietary needs</dt><dd><DietaryReviewSummary value={formState.diet} /></dd>
+          <dt>Dietary needs</dt><dd><DietaryReviewSummary value={effectiveDiet??formState.diet} /></dd>
           <dt>Meal source and equipment</dt><dd>{formState.mealSourceMode === "pantry-only" ? "Pantry only" : "Pantry and store"} · {pantryEntries.length} pantry ingredients · {formState.availableEquipment.join(", ") || "No equipment selected"}</dd>
           <dt>Sweet treats</dt><dd>{formState.includeDessert ? "Include when budget permits" : "Not this week"}</dd>
         </dl>
@@ -326,7 +333,7 @@ export function SmartCartContextForm({
       {featureError ? <p role="alert" className="rounded-xl bg-berry/10 p-3 text-sm text-berry">{featureError}</p> : null}
       <div className="flex flex-wrap gap-2">
         {step > 0 ? <button className={button} type="button" disabled={isLoading} onClick={() => go(step - 1)}>Back</button> : null}
-        <button className={`${button} bg-pine text-white disabled:opacity-60`} disabled={isLoading} type="submit">
+        <button className={`${button} bg-pine text-white disabled:opacity-60`} disabled={isLoading||(step===5&&!settingsReady)} type="submit">
           {isLoading ? "Building your meals…" : step < 5 ? "Continue" : "Generate"}
         </button>
         {step === 0 && canQuickReview && validBudget && validSize ? <button className={button} type="button" disabled={isLoading} onClick={() => go(5)}>Review saved answers</button> : null}

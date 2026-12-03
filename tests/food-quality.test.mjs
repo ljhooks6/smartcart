@@ -9,7 +9,7 @@ process.env.OPENAI_API_KEY ||= 'local-mock-only';
 function fixture({plan='free',invalid=false,outage=false,responses=[]}={}) {
  const calls=[],cache=new Map();
  class OpenAI { chat={completions:{create:async options=>{calls.push(structuredClone(options)); const content=responses[Math.min(calls.length-1,responses.length-1)]; if(!content) throw Error('mock provider stop');return {choices:[{message:{content:JSON.stringify(content)}}]};}}}; }
- const admin={auth:{getUser:async()=>{if(outage)throw Error('outage');return {data:{user:invalid?null:{id:'verified-owner'}},error:invalid?{status:401}:null};}},from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan},error:null})})})})};
+ const admin={auth: { admin:{getUserById:async id=>({data:{user:{id,user_metadata:{}}},error:null})}, getUser:async()=>{if(outage)throw Error('outage');return {data:{user:invalid?null:{id:'verified-owner'}},error:invalid?{status:401}:null};}},from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan},error:null})})})})};
  function load(file) {
   if(cache.has(file))return cache.get(file);const module={exports:{}};
   const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;

@@ -12,11 +12,13 @@ import { formatRecipeIngredients } from "@/lib/recipe-ingredients";
 import { getRequestMembership } from "@/lib/server-membership";
 import { ingredientViolations, recipeViolations } from "@/lib/ai-food-constraints";
 import { generateValidatedFood } from "@/lib/validated-food-generation";
+import { householdRequestCheck,assertHouseholdUnchanged,householdChangedResponse } from "@/lib/household-restrictions-server";
 
 export const maxDuration = 150;
 
 const recipeRequestSchema = z.object({
   mealTitle: z.string().trim().min(1),
+  verifyHouseholdOnly:z.literal(true).optional(),
   mealNotes: z.string().max(10000).optional(),
   diet: z.string().max(6000).optional(),
   originalDietaryRestrictions: z.string().max(6000).optional(),
@@ -65,11 +67,14 @@ export async function POST(request: Request) {
   const diet=mergeDietaryEntries(currentDiet || "",requestResult.data.originalDietaryRestrictions);
   const membership = await getRequestMembership(request);
   if ("status" in membership) return NextResponse.json({ error: membership.error }, { status: membership.status });
+  const household = await householdRequestCheck(membership.userId, {diet,avoidIngredients});
+  if (household.response) return household.response;
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   const safetyResponse = foodSafetyResponse({diet,avoidIngredients},true);if(safetyResponse)return safetyResponse;
   const preferences = { diet, avoidIngredients, availableEquipment };
   if (ingredients && ingredientViolations(ingredients.map(i => i.name), preferences).length) return NextResponse.json({ error: "This saved meal conflicts with your current dietary preferences. Replace the meal or update your preferences first." }, { status: 422 });
   const ingredientLines = ingredients ? formatRecipeIngredients(ingredients) : undefined;
+  if(requestResult.data.verifyHouseholdOnly)return NextResponse.json({verified:true},{headers:{"Cache-Control":"private, no-store"}});
 
   if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json(
@@ -114,19 +119,23 @@ Planned ingredients: ${ingredientLines ? JSON.stringify(ingredientLines) : "No s
 
   try {
     const parsed = await generateValidatedFood(openai, {
+      beforeRequest:()=>assertHouseholdUnchanged(membership.userId,{diet,avoidIngredients},household.snapshot!.revision),
       model: membership.plan === "plus" ? "gpt-6.1-sol" : "gpt-6-luna",
       system: systemPrompt.trim(), user: userPrompt.trim(),
       parse: value => recipeResponseSchema.parse(value),
       validate: value => recipeViolations(value, ingredients, preferences),
     });
     const candidateFailure=candidateOutputResponse({diet,avoidIngredients},{...parsed,ingredients:ingredientLines ?? parsed.ingredients});if(candidateFailure)return candidateFailure;
+    const latestHousehold = await householdRequestCheck(membership.userId,{diet,avoidIngredients});
+    if (latestHousehold.response) return latestHousehold.response;
     return NextResponse.json({
       dietarySafety: assessDiet([...parsed.ingredients, ...parsed.steps], diet),
       ...parsed,
       // Preserve the stored plan exactly, even if the model rewrites its list.
       ingredients: ingredientLines ?? parsed.ingredients,
     });
-  } catch {
+  } catch (error) {
+    const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure;
     return NextResponse.json({ error: "We couldn't create a recipe that meets your preferences. Please try again." }, { status: 502 });
   }
 }

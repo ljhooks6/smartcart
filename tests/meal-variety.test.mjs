@@ -1,3 +1,4 @@
+import {unrestrictedHousehold} from './helpers/unrestricted-household.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -52,7 +53,7 @@ function historyFixture(rows, failure = false) {
   const query = {};
   for (const name of ['select', 'eq', 'is', 'gte', 'lt', 'neq', 'order', 'limit']) query[name] = (...args) => { calls.push([name, ...args]); return query; };
   query.abortSignal = async signal => { assert.ok(signal instanceof AbortSignal); return { data: rows, error: failure ? { message: 'private DB detail' } : null }; };
-  const reader = loader({ './supabase-admin': { getSupabaseAdminClient: () => ({ from: table => { calls.push(['from', table]); return query; } }) } })('lib/generation-meal-history.ts').recentGenerationMeals;
+  const reader = loader({'./household-restrictions-server':unrestrictedHousehold, './supabase-admin': { getSupabaseAdminClient: () => ({ from: table => { calls.push(['from', table]); return query; } }) } })('lib/generation-meal-history.ts').recentGenerationMeals;
   return { reader, calls };
 }
 const job = { id: 'new-job', owner_key: 'user:one', user_id: 'one', created_at: '2026-10-15T12:00:00.000Z' };
@@ -119,7 +120,7 @@ for (const tier of ['free', 'plus']) test(tier + ': consecutive generation carri
     const cooling = /Families to give a rest this time when feasible: fried rice/.test(prompt);
     return { choices: [{ message: { content: JSON.stringify(makeAnswer(cooling ? 'Egg frittata with vegetables' : 'Chicken Fried Rice')) } }] };
   } } }; }
-  const generate = loader({ openai: Provider, './beta-pilot-ai': { pilotAIBudget: async () => null } })('lib/meal-generation.ts').generateMealPlan;
+  const generate = loader({'./household-restrictions-server':unrestrictedHousehold, openai: Provider, './beta-pilot-ai': { pilotAIBudget: async () => null } })('lib/meal-generation.ts').generateMealPlan;
   const first = await generate(input, tier); assert.equal(first.status, 200);
   const firstPlan = await first.json();
   const second = await generate(input, tier, undefined, { recentPlans: [firstPlan.meals.map(m => m.name)] });
@@ -136,7 +137,7 @@ for (const tier of ['free', 'plus']) test(tier + ': consecutive generation carri
 test('a provider ignoring variety does not cause an automatic paid retry or discard valid constrained meals', async () => {
   process.env.OPENAI_API_KEY = 'mock-only'; let calls = 0;
   class Provider { chat = { completions: { create: async () => { calls++; return { choices: [{ message: { content: JSON.stringify(makeAnswer('Vegetable Fried Rice')) } }] }; } } }; }
-  const generate = loader({ openai: Provider, './beta-pilot-ai': { pilotAIBudget: async () => null } })('lib/meal-generation.ts').generateMealPlan;
+  const generate = loader({'./household-restrictions-server':unrestrictedHousehold, openai: Provider, './beta-pilot-ai': { pilotAIBudget: async () => null } })('lib/meal-generation.ts').generateMealPlan;
   const context = { recentPlans: [['Chicken Fried Rice'], ['Egg Fried Rice']] };
   const response = await generate(input, 'free', undefined, context);
   assert.equal(response.status, 200); assert.equal(calls, 1);
@@ -147,7 +148,7 @@ test('a provider ignoring variety does not cause an automatic paid retry or disc
 
 test('worker enriches authorized generation without mutating the stored request/hash or exposing history in input', async () => {
   const request = structuredClone(input), finished = [], calls = [];
-  const loadWorker = loader({
+  const loadWorker = loader({'./household-restrictions-server':unrestrictedHousehold,
     './generation-jobs': { claimGenerationJob: async () => ({ job: { ...job, input: request, plan: 'free', attempts: 1 } }), finishGenerationJob: async (...args) => finished.push(args) },
     './generation-meal-history': { recentGenerationMeals: async j => { assert.equal(j.user_id, 'one'); return { recentPlans: [['Egg Fried Rice']] }; } },
     './product-access': { productAccessForUser: async () => ({ allowed: true }), productGateEnabled: () => false },
@@ -165,7 +166,7 @@ test('worker enriches authorized generation without mutating the stored request/
 test('Free replacements also receive rejected-family context on the first call', async () => {
   process.env.OPENAI_API_KEY = 'mock-only'; const requests = [];
   class Provider { chat = { completions: { create: async r => { requests.push(r); return { choices: [{ message: { content: JSON.stringify({ title: 'Egg frittata', description: 'A savory, tender egg dinner.', prepTime: 20, ingredients: ['Eggs'] }) } }] }; } } }; }
-  const route = loader({ openai: Provider, '@/lib/product-access': { requireProductAccess: async () => null }, '@/lib/legal-agreements': { requireAgreements: async () => null }, '@/lib/server-membership': { getRequestMembership: async () => ({ plan: 'free' }) }, '@/lib/beta-pilot-ai': { pilotAIBudget: async () => null } })('app/api/replace-meal/route.ts');
+  const route = loader({'./household-restrictions-server':unrestrictedHousehold, openai: Provider, '@/lib/product-access': { requireProductAccess: async () => null }, '@/lib/legal-agreements': { requireAgreements: async () => null }, '@/lib/server-membership': { getRequestMembership: async () => ({ plan: 'free' }) }, '@/lib/beta-pilot-ai': { pilotAIBudget: async () => null } })('app/api/replace-meal/route.ts');
   const result = await route.POST(new Request('http://local.test', { method: 'POST', body: JSON.stringify({ ...input, rejectedMealTitle: 'Vegetable Fried Rice', recentRejectedMeals: ['Chicken Fried Rice'] }) }));
   assert.equal(result.status, 200); assert.equal(requests.length, 1);
   assert.match(requests[0].messages[0].content, /Families to give a rest this time when feasible: fried rice/);

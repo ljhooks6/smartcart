@@ -1,7 +1,8 @@
 "use client";
 import { PANTRY_INGREDIENT_OPTIONS as pantryQuickSelectOptions } from "../lib/ingredient-catalog";
 import { DietarySafetySummary } from "./dietary-safety-summary";
-import { readHousehold, householdPlanDefaults } from "../lib/account-experience";
+import {weeklyHouseholdDefaults,reconcileHousehold,effectiveHouseholdDiet,weeklyPreferenceFields,type HouseholdBasis} from "../lib/household-continuity";
+import {useHouseholdSettings} from "../hooks/use-household-settings";
 import { dietForGeneration } from "../lib/dietary-request-value";
 
 import { getMealRequestHeaders } from "../lib/meal-request-headers";
@@ -430,13 +431,16 @@ export function SmartCartApp() {
   const [user, setUser] = useState<User | null>(null);
   const planOwner = user?.id || "guest";
   const planningKey = `mealcaddie-planning-v1:${planOwner}`;
-  const [planning, setPlanning] = useState<{ owner: string; form: FormState; step: number; returning: boolean } | null>(null);
+  const household=useHouseholdSettings(user?.id);
+  type PlanningState={owner:string;form:FormState;step:number;returning:boolean;householdBasis?:HouseholdBasis;householdRevision?:string;weeklyOverrides?:string[];originalUnreadableDiet?:unknown;settingsNotice?:string};
+  const [planning, setPlanning] = useState<PlanningState | null>(null);
   const ownedPlanning = planning?.owner === planOwner ? planning : null;
-  const formState = ownedPlanning?.form ?? initialFormState;
+  const weeklyForm = ownedPlanning?.form ?? initialFormState;
+  const formState = {...weeklyForm,diet:household.snapshot ? effectiveHouseholdDiet(weeklyForm.diet,household.snapshot) : weeklyForm.diet};
 
   function setFormState(update: FormState | ((current: FormState) => FormState)) {
     setPlanning(current => current?.owner === planOwner
-      ? { ...current, form: typeof update === "function" ? update(current.form) : update }
+      ? (()=>{const form=typeof update === "function" ? update(current.form) : update;const changed=weeklyPreferenceFields.filter(key=>JSON.stringify(form[key])!==JSON.stringify(current.form[key]));return {...current,form,weeklyOverrides:[...new Set([...(current.weeklyOverrides??[]),...changed])]};})()
       : current);
   }
 
@@ -484,6 +488,8 @@ export function SmartCartApp() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastTone, setToastTone] = useState<ToastTone>("info");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>(null);
+  const confirmPending=useRef(false);
+  const [confirmBusy,setConfirmBusy]=useState(false);
   const [confirmDontShowAgain, setConfirmDontShowAgain] = useState(false);
   const [storedWeeklyMenu, setWeeklyMenu] = useState<MealPlanItem[]>([]);
   const [storedDesserts, setSavedDesserts] = useState<MealPlanItem[]>([]);
@@ -700,27 +706,17 @@ export function SmartCartApp() {
   }, [actionGuidance]);
 
   useEffect(() => {
-    if (!hasResolvedAuthSession) return;
-    const stored = loadStoredJson<{ owner: string; form: Partial<FormState>; step: number }>(planningKey);
-    const hasDraft = stored?.owner === planOwner && !!stored.form;
-    const preferences = readHousehold(user?.user_metadata);
-    const defaults = preferences.complete ? householdPlanDefaults(preferences) : {};
-    const form = { ...initialFormState, ...defaults, ...(hasDraft ? stored.form : {}),
-      pantryItems: "", includeBreakfast: false, includeLunch: false };
-    setPlanning(current => current?.owner === planOwner ? current : {
-      owner: planOwner, form, step: hasDraft && Number.isInteger(stored.step) ? Math.min(5, Math.max(0, stored.step)) : 0,
-      returning: hasDraft || preferences.complete,
+    if (!hasResolvedAuthSession || !household.snapshot) return;
+    const snapshot=household.snapshot;
+    const stored=loadStoredJson<PlanningState>(planningKey);
+    setPlanning(current=>{
+      const source=current?.owner===planOwner?current:stored?.owner===planOwner?stored:null;
+      if(source?.householdRevision===snapshot.revision&&current?.owner===planOwner)return current;
+      const form=source?reconcileHousehold({...initialFormState,...source.form},snapshot,source.householdBasis,source.weeklyOverrides):{...initialFormState,...(snapshot.preferences.complete?weeklyHouseholdDefaults(snapshot.preferences):{})};
+      return {owner:planOwner,form:{...form,pantryItems:"",includeBreakfast:false,includeLunch:false},step:source&&Number.isInteger(source.step)?Math.min(5,Math.max(0,source.step)):0,returning:!!source||snapshot.preferences.complete,householdBasis:snapshot.preferences,householdRevision:snapshot.revision,weeklyOverrides:Array.isArray(source?.weeklyOverrides)?source.weeklyOverrides.filter(key=>typeof key==="string"):[],originalUnreadableDiet:source?.originalUnreadableDiet??(source?.form&&typeof source.form.diet!=="string"?source.form.diet:undefined),settingsNotice:snapshot.malformed?"Saved kitchen settings need review. Your original data and weekly draft are preserved.":source?"Current kitchen restrictions are included below. Deliberate weekly choices are kept; unchanged inherited defaults follow your kitchen settings. Saved meals are unchanged.":""};
     });
-    if (user) {
-      try {
-        const handoffKey = `mealcaddie-household-ready:${user.id}`;
-        if (sessionStorage.getItem(handoffKey) === "yes") {
-          sessionStorage.removeItem(handoffKey);
-          setActiveMobileTab("plan");
-        }
-      } catch { /* Planning remains available without session storage. */ }
-    }
-  }, [hasResolvedAuthSession, planOwner, planningKey, user]);
+    if(user)try{const key=`mealcaddie-household-ready:${user.id}`;if(sessionStorage.getItem(key)==="yes"){sessionStorage.removeItem(key);setActiveMobileTab("plan");}}catch{/* Review and server checks do not depend on storage. */}
+  },[hasResolvedAuthSession,planOwner,planningKey,user,household.snapshot]);
 
   useEffect(() => {
     if (ownedPlanning) saveStoredJson(planningKey, {
@@ -1059,6 +1055,9 @@ export function SmartCartApp() {
   }
 
   async function submitPlan(applyUpgrades = false) {
+    const fresh=await household.refresh();
+    if(!fresh){setValidationError("Your current kitchen settings could not be checked. Your draft is preserved. Retry later.");return false;}
+    if(ownedPlanning?.householdRevision!==fresh.revision){setPlanning(current=>current?.owner===planOwner?{...current,form:reconcileHousehold(current.form,fresh,current.householdBasis,current.weeklyOverrides),householdRevision:fresh.revision,householdBasis:fresh.preferences,step:5,settingsNotice:"Your kitchen preferences changed. Review the updated effective settings before generating."}:current);setValidationError("Kitchen preferences changed. Review the current settings, then generate again.");return false;}
     if (generationInFlight.current) return false;
     setValidationError(null);
     setRequestError(null);
@@ -1082,6 +1081,7 @@ export function SmartCartApp() {
     }
 
     return generation.start({
+          householdRevision: fresh.revision,
           budget,
           diet: dietForGeneration(formState.diet),
           cuisinePreference: isPlusMember ? safeTrim(formState.cuisinePreference) : "",
@@ -1593,7 +1593,7 @@ export function SmartCartApp() {
   async function performClearForm() {
     const userId = user?.id || "";
 
-    setPlanning({ owner: planOwner, form: clearedFormState, step: 0, returning: false });
+    setPlanning({owner:planOwner,form:clearedFormState,step:0,returning:false,householdBasis:household.snapshot?.preferences,householdRevision:household.snapshot?.revision,weeklyOverrides:[]});
     setPantrySnapshot({owner:planOwner,ready:true,entries:[]});
     setValidationError(null);
     setRequestError(null);
@@ -1649,6 +1649,9 @@ export function SmartCartApp() {
   }
 
   async function handleConfirmDialogConfirm() {
+    if(confirmPending.current)return;
+    confirmPending.current=true;setConfirmBusy(true);
+    try {
     const currentDialog = confirmDialog;
 
     if (!currentDialog) {
@@ -1673,9 +1676,6 @@ export function SmartCartApp() {
       }
     }
 
-    setConfirmDialog(null);
-    setConfirmDontShowAgain(false);
-
     if (currentDialog.kind === "clear") {
       await performClearForm();
       return;
@@ -1698,6 +1698,12 @@ export function SmartCartApp() {
 
     if (currentDialog.kind === "stashToVault") {
       await performArchiveMeal(currentDialog.meal);
+    }
+    } finally {
+      // Keep the modal mounted while asynchronous changes remove its trigger.
+      // Its close effect can then choose a live fallback after the row is gone.
+      setConfirmDialog(null);setConfirmDontShowAgain(false);
+      confirmPending.current=false;setConfirmBusy(false);
     }
   }
 
@@ -2362,6 +2368,7 @@ export function SmartCartApp() {
         confirmCancelLabel={confirmDialogCancelLabel}
         confirmConfirmLabel={confirmDialogConfirmLabel}
         confirmOpen={Boolean(confirmDialog)}
+        confirmBusy={confirmBusy}
         confirmOptOutChecked={confirmDontShowAgain}
         confirmOptOutLabel={confirmDialogOptOutLabel}
         confirmTitle={confirmDialogTitle}
@@ -2437,7 +2444,11 @@ export function SmartCartApp() {
               pantryRequirements={pantryRequirements}
               equipmentOptions={equipmentOptions}
               featureError={validationError || requestError || generation.message}
-              formState={formState}
+              formState={{...formState,diet:weeklyForm.diet}}
+              effectiveDiet={formState.diet}
+              settingsReady={!!household.snapshot&&!household.snapshot.malformed&&!household.error}
+              settingsNotice={household.error||(!household.snapshot?"Checking your current kitchen preferences…":ownedPlanning?.settingsNotice)}
+              onRetrySettings={()=>{void household.refresh();}}
               isLoading={isLoading}
               onBudgetChange={budget => setFormState(current => ({ ...current, budget }))}
               onCuisinePreferenceChange={cuisinePreference => setFormState(current => ({ ...current, cuisinePreference }))}
@@ -2593,7 +2604,11 @@ export function SmartCartApp() {
               pantryRequirements={pantryRequirements}
               equipmentOptions={equipmentOptions}
               featureError={validationError || requestError || generation.message}
-              formState={formState}
+              formState={{...formState,diet:weeklyForm.diet}}
+              effectiveDiet={formState.diet}
+              settingsReady={!!household.snapshot&&!household.snapshot.malformed&&!household.error}
+              settingsNotice={household.error||(!household.snapshot?"Checking your current kitchen preferences…":ownedPlanning?.settingsNotice)}
+              onRetrySettings={()=>{void household.refresh();}}
               isLoading={isLoading}
               onBudgetChange={budget => setFormState(current => ({ ...current, budget }))}
               onCuisinePreferenceChange={cuisinePreference => setFormState(current => ({ ...current, cuisinePreference }))}

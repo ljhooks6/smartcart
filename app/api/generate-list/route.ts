@@ -9,6 +9,7 @@ import { generationRequestSchema } from "@/lib/generation-request";
 import { publicGenerationJob, readGenerationJob, reserveGenerationJob } from "@/lib/generation-jobs";
 import { dispatchGenerationJob } from "@/lib/generation-dispatch";
 import { optionalMealPauseResponse } from "@/lib/meal-availability";
+import { householdRequestCheck } from "@/lib/household-restrictions-server";
 
 export const maxDuration = 30;
 export const dynamic = "force-dynamic";
@@ -35,6 +36,8 @@ export async function POST(request: Request) {
   try {
     const identity = await generationIdentity(request);
     if ("status" in identity) return reply({ error: identity.error }, identity.status);
+    const household = await householdRequestCheck(identity.userId, input.data, true);
+    if (household.response) return household.response;
     const reservation = await reserveGenerationJob(identity, key.data, input.data);
     if (reservation.code) {
       if (reservation.code === "conflict") return reply({ error: "This request already belongs to different planning preferences." }, 409, identity.cookie);
@@ -59,6 +62,10 @@ export async function GET(request: Request) {
     if ("status" in identity) return reply({ error: identity.error }, identity.status);
     const job = await readGenerationJob(identity.owner, id || undefined);
     if (id && !job) return reply({ error: "Planning request not found." }, 404, identity.cookie);
+    if (job) {
+      const household = await householdRequestCheck(identity.userId, job.input, job.status === "queued");
+      if (household.response) return household.response;
+    }
     if (job?.status === "queued") {
       try { await dispatchGenerationJob(job.id); } catch { /* Retry on a later poll. */ }
     }

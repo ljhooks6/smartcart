@@ -1,0 +1,37 @@
+[
+  {
+    "key": "Tab",
+    "inside": true,
+    "modal": true,
+    "name": "Reset Workspace",
+    "tag": "BUTTON"
+  },
+  {
+    "key": "Tab",
+    "inside": true,
+    "modal": true,
+    "name": "Close reset workspace?",
+    "tag": "BUTTON"
+  },
+  {
+    "key": "Tab",
+    "inside": true,
+    "modal": true,
+    "name": "Keep My Work",
+    "tag": "BUTTON"
+  },
+  {
+    "key": "Shift+Tab",
+    "inside": true,
+    "modal": true,
+    "name": "Close reset workspace?",
+    "tag": "BUTTON"
+  },
+  {
+    "key": "Shift+Tab",
+    "inside": true,
+    "modal": true,
+    "name": "Reset Workspace",
+    "tag": "BUTTON"
+  }
+]
