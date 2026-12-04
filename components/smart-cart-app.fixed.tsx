@@ -1054,6 +1054,31 @@ export function SmartCartApp() {
     showToast("Your meal options are ready. Open Meals to choose what to cook.", "success");
   }
 
+  async function reviewGenerationRecovery() {
+    const recovery = generation.recovery;
+    if (!recovery) return;
+    const expectedUser = user?.id;
+    navigateToStage("plan");
+    setPlanning(current => current?.owner === planOwner ? { ...current, step: 5 } : current);
+    window.requestAnimationFrame(() => {
+      const heading = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Guided weekly planning"] h2'))
+        .find(element => element.getClientRects().length);
+      heading?.focus();
+    });
+    const fresh = await household.refresh();
+    if (currentUserId.current !== expectedUser) return;
+    if (!fresh || fresh.malformed) {
+      setValidationError("Check your current kitchen preferences before generating again.");
+      return;
+    }
+    setPlanning(current => current?.owner === planOwner ? {
+      ...current, form: reconcileHousehold(current.form, fresh, current.householdBasis, current.weeklyOverrides),
+      householdRevision: fresh.revision, householdBasis: fresh.preferences,
+    } : current);
+    generation.reviewRecovery(recovery.jobId, fresh.revision);
+    setValidationError(null);
+  }
+
   async function submitPlan(applyUpgrades = false) {
     const fresh=await household.refresh();
     if(!fresh){setValidationError("Your current kitchen settings could not be checked. Your draft is preserved. Retry later.");return false;}
@@ -2352,6 +2377,20 @@ export function SmartCartApp() {
           </div>
         ) : null}
         <SmartCartGenerationProgress phase={generation.showProgress && isLoading ? generation.job?.status === "queued" ? "queued" : "building" : null} includeDessert={Boolean(generation.job?.input.includeDessert ?? formState.includeDessert)} includeBreakfast={Boolean(generation.job?.input.includeBreakfast ?? formState.includeBreakfast)} includeLunch={Boolean(generation.job?.input.includeLunch ?? formState.includeLunch)} onContinue={() => generation.setShowProgress(false)} />
+        {generation.recovery ? <div className="mb-4 w-full max-w-7xl rounded-2xl border border-pine/20 bg-white p-4">
+          <p role="status" className="text-sm text-ink/80">
+            {generation.statusCheck !== "confirmed"
+              ? "Checking the status of your blocked planning request."
+              : generation.recovery.status === "queued" || generation.recovery.status === "running"
+                ? "Current kitchen preferences block this request. Wait for it to finish before starting another plan."
+                : generation.recovery.status === "failed"
+                  ? "This planning request ended. Review your current kitchen preferences before generating again."
+                  : "A planning request was blocked. Review your current kitchen preferences before generating again."}
+          </p>
+          <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-pine underline" onClick={() => void reviewGenerationRecovery()}>
+            Review current kitchen preferences
+          </button>
+        </div> : null}
         {(isLoading || generation.message) ? <div className="w-full max-w-7xl mb-4 rounded-2xl border border-pine/20 bg-white p-4" role="status" aria-live="polite">
           <p className="text-sm text-ink/80">{generation.message || (generation.job?.status === "queued" ? "Your plan is saved and waiting to start. You can keep using MealCaddie." : "Your plan is being prepared. You can leave and return to your finished meal options.")}</p>
           {isLoading ? <button type="button" onClick={() => generation.setShowProgress(true)} className="mt-2 text-sm font-semibold text-pine underline">View planning progress</button> : null}
