@@ -3,6 +3,7 @@ import { z } from "zod";
 const text = z.string().max(4000);
 const items = z.array(z.string().max(150)).max(100);
 export const generationRequestSchema = z.object({
+  householdRevision: z.string().max(12000).optional(),
   budget: z.number().finite().positive().max(10000),
   diet: z.string().min(1).max(6000), householdSize: z.number().int().min(1).max(30),
   combinedPantryItems: text,
@@ -21,6 +22,11 @@ export type GenerationJob = {
   id: string; status: "queued" | "running" | "completed" | "failed";
   created_at: string; updated_at: string; input: GenerationInput;
   result: unknown | null; error: string | null;
+};
+
+export type GenerationRecovery = {
+  jobId: string;
+  status: GenerationJob["status"];
 };
 export function generationLimits(plan: "guest" | "free" | "plus") {
   return { limit: plan === "plus" ? 20 : plan === "free" ? 5 : 3, seconds: plan === "guest" ? 86400 : 604800 };

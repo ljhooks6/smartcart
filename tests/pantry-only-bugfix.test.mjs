@@ -1,3 +1,4 @@
+import {unrestrictedHousehold} from './helpers/unrestricted-household.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loader,withEnv} from './helpers/load-ts.mjs';
@@ -9,7 +10,7 @@ async function run(value,extra={},plan='free'){
  return withEnv({OPENAI_API_KEY:'mock-only'},async()=>{
   let calls=0;
   class Provider{chat={completions:{create:async()=>{calls++;if(value instanceof Error)throw value;return {choices:[{message:{content:JSON.stringify(value)}}]};}}};}
-  const fn=loader({'openai':Provider,'./beta-pilot-ai':{pilotAIBudget:async()=>null}})('lib/meal-generation.ts').generateMealPlan;
+  const fn=loader({'./household-restrictions-server':unrestrictedHousehold,'openai':Provider,'./beta-pilot-ai':{pilotAIBudget:async()=>null}})('lib/meal-generation.ts').generateMealPlan;
   const response=await fn({...input,...extra},plan);
   return {status:response.status,body:await response.json(),calls};
  });
@@ -106,7 +107,7 @@ test('synthetic worker completes a short plan without changing existing plan quo
   const job={id:'11111111-1111-4111-8111-111111111111',user_id:'owner-'+plan,plan,attempts:1,input:{...input}};
   let calls=0,finished;
   class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify(answer([dish()]))}}]};}}};}
-  const load=loader({openai:Provider,'./product-access':{productAccessForUser:async()=>({allowed:true}),productGateEnabled:()=>true},'./legal-agreements':{agreementsForUser:async()=>true},'./beta-feature-membership':{loadFeaturePlan:async id=>{assert.equal(id,job.user_id);return plan;}},'./generation-jobs':{claimGenerationJob:async()=>({job}),finishGenerationJob:async(...args)=>{finished=args;}},'./generation-meal-history':{recentGenerationMeals:async()=>({recentMeals:[]})},'./beta-plan-engagement':{recordPlanEngagement:async()=>{}},'./beta-pilot-ai':{pilotAIBudget:async()=>null}});
+  const load=loader({'./household-restrictions-server':unrestrictedHousehold,openai:Provider,'./product-access':{productAccessForUser:async()=>({allowed:true}),productGateEnabled:()=>true},'./legal-agreements':{agreementsForUser:async()=>true},'./beta-feature-membership':{loadFeaturePlan:async id=>{assert.equal(id,job.user_id);return plan;}},'./generation-jobs':{claimGenerationJob:async()=>({job}),finishGenerationJob:async(...args)=>{finished=args;}},'./generation-meal-history':{recentGenerationMeals:async()=>({recentMeals:[]})},'./beta-plan-engagement':{recordPlanEngagement:async()=>{}},'./beta-pilot-ai':{pilotAIBudget:async()=>null}});
   await withEnv({OPENAI_API_KEY:'mock-only'},()=>load('lib/generation-worker.ts').processGenerationJob(job.id));
   assert.equal(finished[0].user_id,job.user_id);assert.equal(finished[1],'completed');assert.equal(finished[2].meals.length,1);assert.equal(calls,1);
   assert.equal(load('lib/generation-request.ts').generationLimits(plan).limit,plan==='plus'?20:5);

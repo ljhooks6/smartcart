@@ -10,6 +10,14 @@ const require=createRequire(import.meta.url);
 function load(file){const module={exports:{}};const source=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;new Function('require','module','exports',source)(name=>{if(name.startsWith('.')||name.startsWith('@/')){const base=name.startsWith('@/')?path.resolve(name.slice(2)):path.resolve(path.dirname(file),name);return load(/\.tsx?$/.test(base)?base:existsSync(base+'.tsx')?base+'.tsx':base+'.ts');}return require(name);},module,module.exports);return module.exports;}
 const noop=()=>{};
 
+test('Review renders effective household restrictions while the editable weekly preference remains separate',()=>{
+ const {SmartCartContextForm}=load(path.resolve('components/smart-cart-context-form.tsx'));
+ const {inspectHousehold,effectiveHouseholdDiet}=load(path.resolve('lib/household-continuity.ts'));
+ const weekly='Vegetarian',snapshot=inspectHousehold({mealcaddie_household_v1:{complete:true,restrictions:'Milk allergy'}});
+ const html=renderToStaticMarkup(React.createElement(SmartCartContextForm,{step:5,effectiveDiet:effectiveHouseholdDiet(weekly,snapshot),formState:{budget:'60',householdSize:'2',diet:weekly,availableEquipment:['Stovetop'],mustHaveIngredient:'',avoidIngredients:''}}));
+ assert.match(html,/Milk allergy/);assert.match(html,/Vegetarian/);assert.doesNotMatch(html,/MealCaddie dietary settings v1|&quot;allergies&quot;/);
+});
+
 test('Review renders parsed dietary labels and malformed warnings without exposing serialization',()=>{
  const {SmartCartContextForm}=load(path.resolve('components/smart-cart-context-form.tsx'));
  const {DietarySettings}=load(path.resolve('components/dietary-settings.tsx'));

@@ -7,6 +7,7 @@ import { requireProductAccess } from "@/lib/product-access";
 import { requireAgreements } from "@/lib/legal-agreements";
 import { assessDiet, allergyConflicts } from "@/lib/dietary-safety";
 import { getRequestMembership } from "@/lib/server-membership";
+import { householdRequestCheck,assertHouseholdUnchanged,householdChangedResponse } from "@/lib/household-restrictions-server";
 import OpenAI from "openai";
 import { pilotAIBudget } from "@/lib/beta-pilot-ai";
 import { NextResponse } from "next/server";
@@ -260,6 +261,9 @@ export async function POST(request: Request) {
 
   const membership = await getRequestMembership(request);
   if ("status" in membership) return NextResponse.json({ error: membership.error }, { status: membership.status });
+  const household = await householdRequestCheck(membership.userId,{diet,avoidIngredients});
+  if (household.response) return household.response;
+  const householdOwner=membership.userId;
   const safetyResponse=foodSafetyResponse({diet,avoidIngredients},true);if(safetyResponse)return safetyResponse;
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   const isPremiumReplacement = membership.plan === "plus";
@@ -309,6 +313,7 @@ export async function POST(request: Request) {
 
   try {
     async function requestReplacement(retryInstruction?: string) {
+      await assertHouseholdUnchanged(householdOwner,{diet,avoidIngredients},household.snapshot!.revision);
       const response = await openai.chat.completions.create({
         model: isPremiumReplacement ? PLUS_MEAL_REPLACEMENT_MODEL : FREE_MEAL_REPLACEMENT_MODEL,
         response_format: { type: "json_object" },
@@ -422,9 +427,12 @@ export async function POST(request: Request) {
 
     const candidateFailure=candidateOutputResponse({diet,avoidIngredients},parsed);if(candidateFailure)return candidateFailure;
     const dietarySafety = assessDiet(parsed, diet);
+    const latestHousehold = await householdRequestCheck(membership.userId,{diet,avoidIngredients});
+    if (latestHousehold.response) return latestHousehold.response;
     if (dietarySafety.conflicts.length) return NextResponse.json({ error: "Known allergy conflict detected. Choose Replace again to generate another meal.", dietarySafety }, { status: 422 });
     return NextResponse.json({ ...parsed, dietarySafety });
   } catch (error) {
+    const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure;
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         {

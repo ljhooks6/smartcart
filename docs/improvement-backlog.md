@@ -17,6 +17,17 @@ Recommendations found during normal development. These are **not approved work**
 
 No unrelated enhancement is authorized by this document.
 
+## IMP-010 — Atomic concurrent household-settings saves
+
+- **Status:** Proposed; awaiting owner consideration. Not implemented in Assignment 04.
+- **Evidence / confidence:** Confirmed architectural limitation: existing preferences live in owner-controlled Supabase Auth metadata. Content-revision checks reject an already stale edit, but the metadata update API provides no application-level atomic compare-and-swap condition. Two simultaneous reviewed writes can race. This is not evidence of an observed production overwrite.
+- **Problem / opportunity:** Two devices saving kitchen restrictions at the same instant could each pass the initial revision check and the last write would win.
+- **Recommendation / user benefit:** If multi-device concurrent editing warrants it, use a versioned owner-scoped settings record with an atomic conditional update and explicit conflict recovery. Preserve existing meaningful restrictions during migration; never treat a revision as an authorization token. This would close the remaining concurrent-write gap.
+- **Implementation complexity:** Medium. **Priority:** Medium. **Beneficiaries:** Both Free and Plus.
+- **Dependencies:** Owner approval of the storage design and any migration; compatibility with existing Auth metadata, current-generation checks, account isolation, deletion/export and backups.
+- **Risks:** A rushed dual-source transition could restore stale settings or erase restrictions. An immutable medical-history store is not implied and would need separate privacy review.
+- **Potential ongoing costs:** No new paid service or AI calls required; small per-account database storage and ongoing conflict/security regression maintenance.
+
 ## IMP-005 — Review grocery identity aliases separately from search discovery
 
 - **Status:** Proposed; awaiting owner consideration. Not implemented in PR #11.

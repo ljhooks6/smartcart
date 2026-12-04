@@ -8,6 +8,7 @@ import { pilotAIBudget } from "@/lib/beta-pilot-ai";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getRequestMembership } from "@/lib/server-membership";
+import { householdRequestCheck,assertHouseholdUnchanged,householdChangedResponse } from "@/lib/household-restrictions-server";
 import { equipmentViolations, ingredientViolations, pantryViolations } from "@/lib/ai-food-constraints";
 import { generateValidatedFood } from "@/lib/validated-food-generation";
 
@@ -35,6 +36,8 @@ export async function POST(request: Request) {
   if (!input.success) return NextResponse.json({ error: "Provide a dessert title, positive budget, and valid preferences." }, { status: 400 });
   const membership = await getRequestMembership(request);
   if ("status" in membership) return NextResponse.json({ error: membership.error }, { status: membership.status });
+  const household = await householdRequestCheck(membership.userId,input.data);
+  if (household.response) return household.response;
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: "Recipe service is unavailable." }, { status: 503 });
   const safetyResponse=foodSafetyResponse(input.data,true);if(safetyResponse)return safetyResponse;
@@ -46,6 +49,7 @@ Amounts are quantities actually used, not rounded-up packages. Price is the esti
 Return only JSON: {"title":"string","description":"string","ingredients":[{"name":"string","amount":"string","price":number}]}. Preserve specific food forms and dietary qualifiers.`;
   try {
     const result = await generateValidatedFood(openai, {
+      beforeRequest:()=>assertHouseholdUnchanged(membership.userId,data,household.snapshot!.revision),
       model: "gpt-6-luna", system, user: JSON.stringify(data), parse: value => responseSchema.parse(value),
       validate: value => {
         const names = value.ingredients.map(i => i.name);
@@ -56,6 +60,8 @@ Return only JSON: {"title":"string","description":"string","ingredients":[{"name
       },
     });
     const candidateFailure=candidateOutputResponse(data,result);if(candidateFailure)return candidateFailure;
+    const latestHousehold=await householdRequestCheck(membership.userId,data);if(latestHousehold.response)return latestHousehold.response;
     return NextResponse.json({ ...result, dietarySafety: assessDiet(result, data.diet) });
-  } catch { return NextResponse.json({ error: "We couldn't find a treat that meets your preferences. Please try again." }, { status: 502 }); }
+  } catch (error) {
+    const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure; return NextResponse.json({ error: "We couldn't find a treat that meets your preferences. Please try again." }, { status: 502 }); }
 }

@@ -6,6 +6,7 @@ import { foodSafetyResponse } from "./food-safety-response";
 import { assessDiet, allergyConflicts, ingredientTexts } from "@/lib/dietary-safety";
 import OpenAI from "openai";
 import { pilotAIBudget } from "./beta-pilot-ai";
+import {householdChangedResponse} from "./household-error";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -405,7 +406,7 @@ function countCuisineAlignedMeals(
   return meals.filter((meal) => mealMatchesCuisinePreference(cuisinePreference, meal)).length;
 }
 
-export async function generateMealPlan(body: unknown, plan: "free" | "plus", onUsage?: (details: unknown) => void, varietyContext: MealVarietyContext = {}) {
+export async function generateMealPlan(body: unknown, plan: "free" | "plus", onUsage?: (details: unknown) => void, varietyContext: MealVarietyContext = {}, beforeProvider?:()=>Promise<void>) {
   const paused=optionalMealPauseResponse(body);if(paused)return paused;
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   const {
@@ -518,6 +519,7 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
     const deadline = Date.now() + 240000;
     let providerCalls = 0;
     async function requestMealPlan(retryInstruction?: string) {
+      await beforeProvider?.();
       if (++providerCalls > 3 || deadline - Date.now() < 5000) throw new Error("Planning took too long. Please try a new plan.");
       const started = Date.now();
       const response = await openai.chat.completions.create(
@@ -748,6 +750,7 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
       desserts: parsed.desserts.map(d=>({...d,dietaryRestrictions:diet})),
     });
   } catch (error) {
+    const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure;
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         {

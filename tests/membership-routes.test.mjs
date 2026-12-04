@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dirname, '..');
 function fixture({ plan = 'free', invalid = false, outage = false } = {}) {
   const calls = [], cache = new Map();
   const admin = {
-    auth: { getUser: async token => { if (outage) throw Error('auth outage'); return { data: { user: invalid ? null : { id: 'verified-owner' } }, error: invalid ? { status: 401 } : null }; } },
+    auth: { admin:{getUserById:async id=>({data:{user:{id,user_metadata:{}}},error:null})}, getUser: async token => { if (outage) throw Error('auth outage'); return { data: { user: invalid ? null : { id: 'verified-owner' } }, error: invalid ? { status: 401 } : null }; } },
     from: table => { assert.equal(table, 'smartcart_profiles'); return { select: columns => { assert.equal(columns, 'plan'); return { eq: (column, id) => { assert.equal(column, 'id'); assert.equal(id, 'verified-owner'); return { maybeSingle: async () => ({ data: { plan }, error: null }) }; } }; } }; },
   };
   class OpenAI { chat = { completions: { create: async options => { calls.push(options); throw Error('provider intercepted before billing'); } } }; }
