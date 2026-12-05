@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { deriveGroceryLists, getIngredientKey, sortGroceryGroups, type GroceryListItem } from "../lib/grocery-list";
 
-import { emptyShoppingState, parseShoppingProgress, shoppingReducer, type PantryAnswer } from "../lib/shopping-progress";
+import { customCollection, emptyShoppingState, groceryCollection, parseShoppingProgress, shoppingReducer, type PantryAnswer } from "../lib/shopping-progress";
+import { purchaseFoodName } from "../lib/inventory-transactions";
 import type {PantryEntry} from "../lib/pantry";
 
 type IngredientItem = {
@@ -159,7 +160,7 @@ export function useSmartCartGrocery({
   );
 
   function toggleCheckedItem(itemKey: string) {
-    dispatchShopping({ type: "check", key: itemKey, name: derivedGroceryList.find(item => item.item_key === itemKey)?.name || "Item" });
+    dispatchShopping({ type: "check", key: itemKey, name: derivedGroceryList.find(item => item.item_key === itemKey)?.name || "Item", collection:crypto.randomUUID() });
   }
 
   async function handleCopyShoppingList() {
@@ -199,7 +200,7 @@ export function useSmartCartGrocery({
     handleCopyShoppingList,
     resetGroceryState,
     restoredItems,
-    setCustomItemChecked: (id: string, isChecked: boolean) => dispatchShopping({ type: "custom-check", id, checked: isChecked }),
+    setCustomItemChecked: (id: string, isChecked: boolean) => dispatchShopping({ type: "custom-check", id, checked: isChecked, collection:crypto.randomUUID() }),
     undoMessage: ownedShopping.undo?.message ?? null,
     undoLastGroceryAction: () => dispatchShopping({ type: "undo" }),
     skippedGroceriesByCategory,
@@ -207,6 +208,14 @@ export function useSmartCartGrocery({
     totalCost,
     hasUnknownPrices:checkPantryItems.length > 0 || derivedGroceryList.some(i=>i.price_status==="unavailable"),
     pantryRequirements:complete.pantryRequirements,
+    purchaseCandidates:[
+      ...derivedGroceryList.filter(item=>checkedItems.has(item.item_key)).map(item=>({source:groceryCollection(ownedShopping,item.item_key),name:item.name,shortage:item.shortage_amount ?? item.needed_amount, fingerprint:requirementFingerprints[item.item_key]})),
+      ...customItems.flatMap(item=> {
+        const food=item.isChecked && purchaseFoodName(item.name);
+        return food ? [{source:customCollection(item),name:food,shortage:undefined,fingerprint:item.id}] : [];
+      }),
+    ],
+    completePurchase: (sources: string[]) => dispatchShopping({type:"transfer-completed",sources}),
     removeCustomItem: (id: string) => dispatchShopping({ type: "custom-remove", id }),
     removeGroceryItem: (itemKey: string) => dispatchShopping({ type: "remove", key: itemKey, name: derivedGroceryList.find(item => item.item_key === itemKey)?.name || "Item" }),
     removeRestoredItem: (name: string) => dispatchShopping({ type: "unrestore", key: getIngredientKey(name), name }),

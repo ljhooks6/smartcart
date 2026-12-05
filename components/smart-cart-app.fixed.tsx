@@ -34,6 +34,11 @@ import { recoverWeekDraft, weekDraftKey, weekSnapshot, saveErrorMessage } from "
 import { SmartCartCookSections } from "./smart-cart-cook-sections";
 import { SmartCartFeedback } from "./smart-cart-feedback";
 import { SmartCartGrocerySidebar } from "./smart-cart-grocery-sidebar";
+import { SmartCartPurchaseTransfer } from "./smart-cart-purchase-transfer";
+import { useDeviceInventory } from "../hooks/use-device-inventory";
+import { commitDeviceInventory, saveDeviceInventory } from "../lib/inventory-device";
+import { InventoryRequestFailure, requestCloudInventory } from "../lib/inventory-client";
+import { stockLabel, type InventoryCommand, type InventoryState } from "../lib/inventory-transactions";
 
 import { SmartCartAccountDialog } from "./smart-cart-account-dialog";
 import { SmartCartScheduleDialog } from "./smart-cart-schedule-dialog";
@@ -349,7 +354,7 @@ export function SmartCartApp() {
   generationInFlight.current = isLoading;
   const [generatedPlan, setGeneratedPlan] =
     useState<GenerateListResponse | null>(null);
-  const [pantrySnapshot,setPantrySnapshot]=useState<{owner:string;ready:boolean;entries:PantryEntry[]}>({owner:"",ready:false,entries:[]});
+  const [pantrySnapshot,setPantrySnapshot]=useState<{owner:string;ready:boolean;entries:PantryEntry[];cloud?:boolean}>({owner:"",ready:false,entries:[]});
   const [pantryCloudReady,setPantryCloudReady]=useState(false);
   const [fullyStocked, setFullyStocked] = useState<Set<string>>(new Set());
   const [runningLow, setRunningLow] = useState<Set<string>>(new Set());
@@ -673,13 +678,28 @@ export function SmartCartApp() {
 
 
 
-  const pantryEntries=useMemo(()=>pantrySnapshot.owner===planOwner&&pantrySnapshot.ready?normalizePantry([...Array.from(fullyStocked,name=>({name,status:"stocked"})),...Array.from(runningLow,name=>({name,status:"low"})),...Array.from(restock,name=>({name,status:"restock"})),...formState.pantryItems.split(",").map(v=>v.trim()).filter(Boolean),...pantrySnapshot.entries]):[],[pantrySnapshot,planOwner,fullyStocked,runningLow,restock,formState.pantryItems]);
+  const pantryEntries=useMemo(()=>pantrySnapshot.owner===planOwner&&pantrySnapshot.cloud===canPersistPantryMemory&&pantrySnapshot.ready?normalizePantry([...Array.from(fullyStocked,name=>({name,status:"stocked"})),...Array.from(runningLow,name=>({name,status:"low"})),...Array.from(restock,name=>({name,status:"restock"})),...formState.pantryItems.split(",").map(v=>v.trim()).filter(Boolean),...pantrySnapshot.entries]):[],[pantrySnapshot,planOwner,canPersistPantryMemory,fullyStocked,runningLow,restock,formState.pantryItems]);
   const combinedPantryItems=useMemo(()=>formState.mealSourceMode === "pantry-only" ? generationPantryNames(pantryEntries) : pantryNames(pantryEntries),[pantryEntries,formState.mealSourceMode]);
   const pantryPayload=useMemo(()=>pantryCloudPayload(pantryEntries),[pantryEntries]);
+  const [cloudInventory,setCloudInventory]=useState<{owner:string;inventory:InventoryState}|null>(null);
+  const [inventoryNotice,setInventoryNotice]=useState<{owner:string;text:string}|null>(null);
+  const [olderPantryDraft,setOlderPantryDraft]=useState<{owner:string;entries:PantryEntry[]}|null>(null);
+  const [savingDevicePantry,setSavingDevicePantry]=useState(false);
+  const [remeasuring,setRemeasuring]=useState<{owner:string;revision:number}|null>(null);
+  const inventoryMode=canPersistPantryMemory ? "cloud" : "device";
+  const cloud=canPersistPantryMemory && cloudInventory?.owner===planOwner ? cloudInventory.inventory : null;
+  const device=useDeviceInventory(planOwner,Boolean(user)&&!isProfileLoading&&!canPersistPantryMemory);
+  const inventory=cloud ?? device.state;
+  const remeasureReady=device.state && remeasuring?.owner===planOwner && remeasuring.revision===device.state.revision;
+  const inventoryScope=`${planOwner}:${inventoryMode}`;
+  const currentInventoryScope=useRef(inventoryScope);
+  currentInventoryScope.current=inventoryScope;
+  const pantryDirty=Boolean(inventory && weekSnapshot([],[],pantryPayload)!==weekSnapshot([],[],pantryCloudPayload(normalizePantry(inventory.entries))));
   const pantryBatches=[...weeklyMenu,...savedDesserts,...(generatedPlan?.meals??[]),...(generatedPlan?.desserts??[])].flatMap(meal=>
     meal.recipeMode==="pantry-only"&&meal.pantryBatchId?[meal.pantryBatchId]:[]);
   const freeActivePantry=useFreeActivePantry(planOwner,Boolean(user)&&!isProfileLoading&&!canPersistPantryMemory,pantryBatches);
-  const pantryForCooking=freeActivePantry.recovered ? undefined : pantryEntries;
+  const pantryNeedsConfirmation=device.state ? device.needsConfirmation : Boolean(freeActivePantry.recovered);
+  const pantryForCooking=pantryNeedsConfirmation ? undefined : pantryEntries;
   const measuredMealKeys=useMemo(()=>{
     if (!pantryForCooking) return new Set<string>();
     const meals=[...weeklyMenu,...savedDesserts].filter(meal=>meal.recipeMode==="pantry-only"&&meal.ingredients?.length)
@@ -689,13 +709,61 @@ export function SmartCartApp() {
   },[weeklyMenu,savedDesserts,pantryForCooking]);
   function applyPantryEntries(entries:PantryEntry[]){
     const next=normalizePantry(entries);
-    setPantrySnapshot({owner:planOwner,ready:true,entries:next});
+    setPantrySnapshot({owner:planOwner,ready:true,entries:next,cloud:canPersistPantryMemory});
     setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
     setFormState(current=>({...current,pantryItems:""}));
   }
   function changePantryEntries(entries:PantryEntry[]){
     freeActivePantry.edit(pantryEntries,normalizePantry(entries));
     applyPantryEntries(entries);
+  }
+  function applyCloudStock(state: InventoryState) {
+    setCloudInventory({owner:planOwner,inventory:state});
+    applyPantryEntries(state.entries);
+    setSavedSnapshot(previous=>{
+      if(!previous) return previous;
+      const snapshot=JSON.parse(previous) as {dinners:unknown[];desserts:unknown[]};
+      return weekSnapshot(snapshot.dinners,snapshot.desserts,pantryCloudPayload(normalizePantry(state.entries)));
+    });
+  }
+  async function refreshInventory() {
+    if(inventoryMode==="device"){await device.refresh();return;}
+    const state=await requestCloudInventory(planOwner);
+    if(currentInventoryScope.current!==inventoryScope)return;
+    if(pantryDirty) {
+      const backup={owner:planOwner,entries:pantryEntries};
+      if(!saveStoredJson(`${weekDraftKey(planOwner)}:pantry-review`,backup))throw new Error("Could not keep your unsaved pantry changes.");
+      setOlderPantryDraft(backup);
+    }
+    applyCloudStock(state);
+  }
+  async function saveFreePantry() {
+    if(savingDevicePantry || !device.state || device.needsConfirmation && !remeasureReady) return;
+    setSavingDevicePantry(true);
+    try {
+      const state=await saveDeviceInventory(planOwner,device.state.revision,pantryEntries);
+      if(currentInventoryScope.current!==inventoryScope)return;
+      device.adopt(state);
+      setRemeasuring(null);
+      setInventoryNotice({owner:planOwner,text:"Your measured pantry was saved on this device."});
+    } catch(error) {
+      if(currentInventoryScope.current===inventoryScope)setInventoryNotice({owner:planOwner,text:saveErrorMessage(error)});
+    } finally {setSavingDevicePantry(false);}
+  }
+  function reviewDevicePantry() {
+    if(!device.state)return;
+    if(pantryDirty && pantryEntries.length) {
+      const backup={owner:planOwner,entries:pantryEntries};
+      setOlderPantryDraft(backup);
+      saveStoredJson(`${weekDraftKey(planOwner)}:pantry-review`,backup);
+    }
+    if (device.measuredExpired) {
+      applyPantryEntries([]);
+      setRemeasuring({owner:planOwner,revision:device.state.revision});
+    } else {
+      applyPantryEntries(device.state.entries);
+      device.confirm();
+    }
   }
 
   const currentSnapshot = weekSnapshot(weeklyMenu, savedDesserts, canPersistPantryMemory ? pantryPayload : null);
@@ -708,6 +776,7 @@ export function SmartCartApp() {
     const stored = saveStoredJson(weekDraftKey(user.id), {
       userId: user.id, dinners: weeklyMenu, desserts: savedDesserts,
       pantry: canPersistPantryMemory ? combinedPantryItems : [], pantryEntries:canPersistPantryMemory?pantryPayload:[],dirty,
+      pantryRevision:cloud?.revision,
     });
     setLocalSaveFailed(!stored);
     if (saveStatus !== "saving" && saveStatus !== "error") {
@@ -716,7 +785,7 @@ export function SmartCartApp() {
         ? stored ? "Changes saved on this computer. Save to sync them across devices." : "This browser could not keep a draft. Save to cloud before leaving."
         : canPersistPantryMemory ? "Your week and pantry are saved to cloud." : "Your week is saved to cloud. Pantry memory is a Plus feature.");
     }
-  }, [user?.id, loadedCloudUser, recoveredDraftUser, currentSnapshot, savedSnapshot, weeklyMenu, savedDesserts, canPersistPantryMemory, combinedPantryItems,pantryPayload, saveStatus]);
+  }, [user?.id, loadedCloudUser, recoveredDraftUser, currentSnapshot, savedSnapshot, weeklyMenu, savedDesserts, canPersistPantryMemory, combinedPantryItems,pantryPayload, saveStatus,cloud?.revision]);
 
   useEffect(() => {
     setLoadedCloudUser(null);
@@ -734,15 +803,15 @@ export function SmartCartApp() {
       setWeeklyMenu([]);
       setSavedDesserts([]);
     }
-  }, [user?.id]);
+  }, [user?.id, canPersistPantryMemory]);
 
   useEffect(()=>{
     if(!hasResolvedAuthSession||isProfileLoading)return;
     const restored=canPersistPantryMemory?readOwnedPantry(loadStoredJson(pantryStorageKey(planOwner)),planOwner):[];
-    setPantrySnapshot(current=>current.owner===planOwner&&current.ready?current:{owner:planOwner,ready:true,entries:restored});
+    setPantrySnapshot(current=>current.owner===planOwner&&current.cloud===canPersistPantryMemory&&current.ready?current:{owner:planOwner,ready:true,entries:restored,cloud:canPersistPantryMemory});
   },[planOwner,canPersistPantryMemory,hasResolvedAuthSession,isProfileLoading]);
   useEffect(()=>{
-    if(pantrySnapshot.owner===planOwner&&pantrySnapshot.ready&&canPersistPantryMemory)saveStoredJson(pantryStorageKey(planOwner),{owner:planOwner,entries:pantrySnapshot.entries});
+    if(pantrySnapshot.owner===planOwner&&pantrySnapshot.ready&&pantrySnapshot.cloud&&canPersistPantryMemory)saveStoredJson(pantryStorageKey(planOwner),{owner:planOwner,entries:pantrySnapshot.entries});
   },[pantrySnapshot,planOwner,canPersistPantryMemory]);
   const shoppingRequirementsReady = hasResolvedAuthSession && (user
     ? loadedCloudUser === user.id || recoveredDraftUser === user.id
@@ -761,7 +830,7 @@ export function SmartCartApp() {
     setCustomItemChecked,
     skippedGroceriesByCategory,
     toggleCheckedItem,
-    totalCost,hasUnknownPrices,pantryRequirements,
+    totalCost,hasUnknownPrices,pantryRequirements,purchaseCandidates,completePurchase,
     removeCustomItem,
     removeGroceryItem,
     removeRestoredItem,
@@ -773,13 +842,28 @@ export function SmartCartApp() {
     requirementsReady: shoppingRequirementsReady,
     formatCurrency,
     fullyStocked,
-    pantryItems: [],pantryEntries,
+    pantryItems: [],pantryEntries:pantryForCooking ?? [],
     onCopyError: (message) => setRequestError(message),
     restock,
     runningLow,
     savedDesserts: shoppingRequirementsReady ? savedDesserts : [],
     weeklyMenu: shoppingRequirementsReady ? weeklyMenu : [],
   });
+
+  async function commitPurchase(command:InventoryCommand,recovering:boolean) {
+    const result=inventoryMode==="cloud"
+      ? await requestCloudInventory(planOwner,command)
+      : await commitDeviceInventory(planOwner,pantryEntries,command);
+    if (currentInventoryScope.current!==inventoryScope || !result.receipt)
+      throw new Error("Reopen the confirmation to recover its result.");
+    if ("recordedAt" in result && typeof result.recordedAt==="number") {
+      const confirmed=!recovering || !device.needsConfirmation && Boolean(device.state);
+      device.adopt({...result,recordedAt:result.recordedAt},confirmed);
+      if(confirmed)changePantryEntries(result.entries);
+    } else applyCloudStock(result);
+    if (command.kind==="purchase") completePurchase(command.lines.map(line=>line.source));
+    return result.receipt;
+  }
 
   const {
     activeRecipe,
@@ -895,6 +979,16 @@ export function SmartCartApp() {
       pantryCheckCount={checkPantryItems.length}
       loading={loadingKitchen}
       loadError={kitchenLoadError}
+      purchaseTransfer={user && !isProfileLoading ? <SmartCartPurchaseTransfer
+        key={inventoryScope} owner={planOwner} mode={inventoryMode} revision={inventory?.revision ?? 0}
+        entries={inventory?.entries ?? pantryEntries} receipts={inventory?.receipts ?? []}
+        candidates={purchaseCandidates}
+        blocked={canPersistPantryMemory && !cloud ? "Cloud Pantry is unavailable for transfers right now."
+          : !canPersistPantryMemory && (!device.ready || device.error) ? device.error || "Checking this device’s pantry."
+          : pantryNeedsConfirmation ? "Review your current stock in Pantry first."
+          : pantryDirty ? "Save your pantry edits before confirming purchases." : ""}
+        onCommit={commitPurchase} onPantry={()=>navigateToStage("pantry")} onRefresh={refreshInventory}
+      /> : undefined}
       hasUnknownPrices={hasUnknownPrices}
                 {...firstUseGuidance.propsFor("shop")}
                 onEnterStoreMode={() => setIsStoreMode(true)}
@@ -1013,6 +1107,10 @@ export function SmartCartApp() {
       return false;
     }
 
+    if (formState.mealSourceMode === "pantry-only" && pantryNeedsConfirmation) {
+      setValidationError("Review your current measurements in Pantry before planning with Pantry Only.");
+      return;
+    }
     if (formState.mealSourceMode === "pantry-only" && combinedPantryItems.length === 0) {
       setValidationError("Add an on-hand ingredient for pantry-only suggestions, or choose pantry and store.");
       return false;
@@ -1555,7 +1653,7 @@ export function SmartCartApp() {
     const userId = user?.id || "";
 
     setPlanning({owner:planOwner,form:clearedFormState,step:0,returning:false,householdBasis:household.snapshot?.preferences,householdRevision:household.snapshot?.revision,weeklyOverrides:[]});
-    setPantrySnapshot({owner:planOwner,ready:true,entries:[]});
+    if(!inventory) setPantrySnapshot({owner:planOwner,ready:true,entries:[],cloud:canPersistPantryMemory});
     setValidationError(null);
     setRequestError(null);
     setGeneratedPlan(null);
@@ -1590,8 +1688,8 @@ export function SmartCartApp() {
 
     if (userId) {
       try {
-        await saveWeekToCloud(userId, [], canPersistPantryMemory ? [] : null);
-        if (currentUserId.current === userId) setSavedSnapshot(weekSnapshot([], [], canPersistPantryMemory ? [] : null));
+        await saveWeekToCloud(userId, [], null);
+        if (currentUserId.current === userId) setSavedSnapshot(weekSnapshot([], [], canPersistPantryMemory ? pantryCloudPayload(cloud?.entries ?? pantryEntries) : null));
       } catch (error) {
         console.error("Failed to clear cloud session state:", error);
         setSaveStatus("error");
@@ -1908,24 +2006,28 @@ export function SmartCartApp() {
   }, [formState.householdSize, rehydrateMealRecord]);
 
   const loadSessionFromCloud = useCallback(async (userId: string) => {
-    if (cloudLoadInFlight.current === userId) return;
-    cloudLoadInFlight.current = userId;
+    const scope=`${userId}:${canPersistPantryMemory ? "cloud" : "device"}`;
+    if (cloudLoadInFlight.current === scope) return;
+    cloudLoadInFlight.current = scope;
     setCloudLoadingUser(userId);
     const draft = recoverWeekDraft<MealPlanItem>(loadStoredJson(weekDraftKey(userId)), userId);
+    const pendingPantryKey=`${weekDraftKey(userId)}:pantry-review`;
     if (draft?.dirty) {
       setWeeklyMenu(draft.dinners);
       setSavedDesserts(draft.desserts);
-      if (canPersistPantryMemory) setPantrySnapshot({owner:userId,ready:true,entries:normalizePantry(draft.pantryEntries??draft.pantry)});
     }
     setCloudSyncMessage("Loading your saved week...");
     try {
       const [ownedPantryItems, { dinners: hydratedDinners, desserts: hydratedDesserts }] =
         await Promise.all([
-          canPersistPantryMemory ? fetchPantrySnapshot(userId) : Promise.resolve({entries:[],supportsQuantities:false}),
+          canPersistPantryMemory ? requestCloudInventory(userId).then(state=>({entries:state.entries,supportsQuantities:true,state})).catch(error=>{
+            if (error instanceof InventoryRequestFailure && error.code==="unavailable") return fetchPantrySnapshot(userId).then(result=>({...result,state:null}));
+            throw error;
+          }) : Promise.resolve({entries:[],supportsQuantities:false,state:null}),
           fetchSavedMeals(userId),
         ]);
 
-      if (currentUserId.current !== userId) return;
+      if (currentInventoryScope.current !== scope) return;
       // Retain an older account-owned unsynced lineup during the first upgrade.
       const legacyDinners = loadStoredJson<MealPlanItem[]>(SMART_CART_WEEKLY_MENU_STORAGE_KEY);
       const legacyDesserts = loadStoredJson<MealPlanItem[]>(SMART_CART_SAVED_DESSERTS_STORAGE_KEY);
@@ -1937,7 +2039,19 @@ export function SmartCartApp() {
       const resolvedPantryEntries=ownedPantryItems.entries;
       const resolvedPantryItems=pantryCloudPayload(resolvedPantryEntries);
       setPantryCloudReady(ownedPantryItems.supportsQuantities);
-      if(canPersistPantryMemory){setPantrySnapshot({owner:userId,ready:true,entries:draft?.dirty?normalizePantry(draft.pantryEntries??draft.pantry):resolvedPantryEntries});setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());}
+      if(canPersistPantryMemory){
+        const storedDraft=loadStoredJson<{owner:string;entries:PantryEntry[]}>(pendingPantryKey);
+        if(storedDraft?.owner===userId)setOlderPantryDraft(storedDraft);
+        const useDraft=draft?.dirty && (!ownedPantryItems.state || draft.pantryRevision===ownedPantryItems.state.revision);
+        if(ownedPantryItems.state && draft?.dirty && !useDraft){
+          const backup={owner:userId,entries:normalizePantry(draft.pantryEntries??draft.pantry)};
+          saveStoredJson(pendingPantryKey,backup);
+          setOlderPantryDraft(backup);
+        }
+        setCloudInventory(ownedPantryItems.state ? {owner:userId,inventory:ownedPantryItems.state} : null);
+        setPantrySnapshot({owner:userId,ready:true,entries:normalizePantry(useDraft ? draft?.pantryEntries??draft?.pantry : resolvedPantryEntries),cloud:true});
+        setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
+      }
 
       setWeeklyMenu(resolvedWeeklyMenu);
       setSavedDesserts(resolvedSavedDesserts);
@@ -1945,13 +2059,15 @@ export function SmartCartApp() {
       setLoadedCloudUser(userId);
       setSaveStatus("idle");
     } catch (error) {
-      if (currentUserId.current !== userId) return;
+      if (currentInventoryScope.current !== scope) return;
       if (draft?.dirty) setRecoveredDraftUser(userId);
       setCloudSyncMessage(`Could not load your saved week. Retry Save will retry loading first. ${saveErrorMessage(error)}`);
       setSaveStatus("error");
     } finally {
-      if (cloudLoadInFlight.current === userId) cloudLoadInFlight.current = null;
-      setCloudLoadingUser((current) => current === userId ? null : current);
+      if (cloudLoadInFlight.current === scope) {
+        cloudLoadInFlight.current = null;
+        setCloudLoadingUser((current) => current === userId ? null : current);
+      }
     }
   }, [canPersistPantryMemory, fetchSavedMeals]);
 
@@ -2052,14 +2168,16 @@ export function SmartCartApp() {
       ];
 
       if(canPersistPantryMemory&&!pantryCloudReady)throw new Error("Pantry quantity storage is not yet available. Your device draft is preserved; the reviewed database update is required before cloud sync.");
-      await saveWeekToCloud(userId, weeklyMenuRows, canPersistPantryMemory ? pantryPayload : null);
+      const pantryToSave=canPersistPantryMemory && (!cloud || pantryDirty) ? pantryPayload : null;
+      const revision=await saveWeekToCloud(userId, weeklyMenuRows, pantryToSave, pantryToSave ? cloud?.revision : undefined);
       if (currentUserId.current !== userId) return;
+      if(revision!==undefined && pantryToSave) setCloudInventory(previous=>previous?.owner===userId
+        ? {...previous,inventory:{...previous.inventory,revision,entries:normalizePantry(pantryToSave)}} : previous);
       setSavedSnapshot(snapshotBeingSaved);
       const stillSaved = currentSnapshotRef.current === snapshotBeingSaved;
       setSaveStatus(stillSaved ? "saved" : "idle");
       setCloudSyncMessage(stillSaved ? "Your week is saved to cloud." : "The earlier version was saved. Save again to sync your latest changes.");
     } catch (error) {
-      console.error("Supabase Save Error:", error);
       if (currentUserId.current !== userId) return;
       setCloudSyncMessage(
         `Save failed. ${localSaveFailed ? "Keep this page open and retry." : "Your draft is still on this computer."} ${saveErrorMessage(error)}`,
@@ -2426,9 +2544,28 @@ export function SmartCartApp() {
         </PlannerPanel>
         <PlannerPanel view="week" active={activeView === "week"}>{weekDashboard}</PlannerPanel>
             <PlannerPanel view="pantry" active={activeView === "pantry"}>
-          <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Track what you have on hand. Use Save Week in Cook to sync your pantry." : "Track what you have on hand for this week. Reusable pantry memory is included with Plus."}</p>
+          <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Track what you have on hand. Save your week and Pantry to sync across devices." : "Track what you have on hand. Confirmed purchases stay on this device. Plus syncs Pantry across devices."}</p>
           {kitchenLoadError && canPersistPantryMemory ? <p role="alert" className="mb-3 rounded-xl border border-berry/25 bg-white p-3 text-sm">{kitchenLoadError}</p> : null}
-          {freeActivePantry.recovered ? <section aria-labelledby="pantry-recovery-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
+          {inventoryNotice?.owner===planOwner ? <p role="status" className="mb-3 text-sm text-pine">{inventoryNotice.text}</p> : null}
+          {olderPantryDraft?.owner===planOwner ? <details className="mb-3 rounded-xl border border-pine/15 bg-white p-3">
+            <summary className="min-h-11 cursor-pointer font-semibold text-pine">Compare earlier Pantry edits</summary>
+            <p className="mb-2 text-sm">These earlier edits were kept separately. Check actual stock before entering any of these amounts.</p>
+            <ul className="space-y-1 text-sm">{olderPantryDraft.entries.map(entry=><li key={entry.name}>{entry.name} · {stockLabel(entry)}</li>)}</ul>
+          </details> : null}
+          {device.state && device.needsConfirmation && !remeasureReady ? <section aria-labelledby="purchased-stock-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
+            <h2 id="purchased-stock-title" className="font-display text-xl text-pine">Check stock from this device</h2>
+            <p className="mb-2 text-sm">{device.measuredExpired ? "Measure current stock again before using older amounts." : "Check that the saved amounts still match what you have on hand."}</p>
+            <details className="mb-2"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-pine">See saved amounts</summary>
+              <ul className="space-y-1 text-sm">{device.state.entries.map(entry=><li key={entry.name}>{entry.name} · {stockLabel(entry)}</li>)}</ul>
+            </details>
+            <button type="button" className="min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={reviewDevicePantry}>{device.measuredExpired ? "Start measuring current stock" : "These amounts still match"}</button>
+          </section> : null}
+          {cloud && pantryDirty ? <div className="mb-3 flex flex-wrap gap-2">
+            <button type="button" className="min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={()=>void saveSessionToCloud()} disabled={isSaving}>Save Week and Pantry</button>
+            <button type="button" className="min-h-11 px-3 text-sm font-semibold text-pine underline" onClick={()=>void refreshInventory().catch(error=>setInventoryNotice({owner:planOwner,text:saveErrorMessage(error)}))}>Load current Pantry</button>
+          </div> : null}
+          {device.state && (pantryDirty || remeasureReady) && (!device.needsConfirmation || remeasureReady) ? <button type="button" className="mb-3 min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={()=>void saveFreePantry()} disabled={savingDevicePantry}>Save pantry edits on this device</button> : null}
+          {!device.state && freeActivePantry.recovered ? <section aria-labelledby="pantry-recovery-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
             <h2 id="pantry-recovery-title" className="font-display text-xl text-pine">Review amounts from this device</h2>
             <p className="mt-2 text-sm">These are measurements from your active plan. Check what is still on hand. Your current pantry edits take priority.</p>
             <details className="mt-2 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-pine">See remembered amounts</summary>
