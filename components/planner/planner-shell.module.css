@@ -191,7 +191,6 @@
 .card h2 { font: 400 1.6rem/1.15 var(--mc-heading); }
 .card p, .mealList span { margin-top: 8px; color: var(--mc-muted); }
 .textAction { min-height: 44px; margin-top: 4px; color: var(--mc-pine); text-align: left; font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
-.meter { width: 100%; height: 10px; accent-color: var(--mc-pine); }
 .mealList li { display: grid; grid-template-columns: minmax(0, 6.6rem) 1fr; gap: 8px; align-items: baseline; padding-block: 8px; border-bottom: 1px solid var(--mc-line); overflow-wrap: anywhere; }
 .vault { width: 100%; background: var(--mc-sage); color: var(--mc-pine); }
 .vault span { margin-left: auto; font-size: .875rem; text-align: right; }

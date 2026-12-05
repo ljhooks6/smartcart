@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {pantryGroups,pantryPickerMatches,pantrySummary,PANTRY_PAGE_SIZE} from '../lib/pantry-picker.ts';
+import {matchesPantryAmount,pantryAmountLabel,pantryFormLabel,pantryGroups,pantryPickerMatches,pantrySummary,PANTRY_PAGE_SIZE} from '../lib/pantry-picker.ts';
 import {addPantryEntry,normalizePantry,pantryCloudPayload,readOwnedPantry} from '../lib/pantry.ts';
 
 const options={Produce:['Green onions','Garlic','Carrots'],Spices:['Garlic powder'],Staples:['Rice','Brown rice']};
@@ -36,6 +36,18 @@ test('summary distinguishes unknown amount, zero, measured stock and labels',()=
  assert.equal(pantrySummary({name:'Rice',status:'low',quantity:0,unit:'cup'}),'0 cups · Running low');
  assert.equal(pantrySummary({name:'Oil',status:'restock',quantity:1,unit:'bottle'}),'1 bottle · Need to buy');
  assert.equal(PANTRY_PAGE_SIZE,12);
+});
+test('measured filters include zero and preserve explicit bean forms and units', () => {
+ const dry={name:'Dry white beans',quantity:500,unit:'g',status:'owned'};
+ const canned={name:'Canned white beans',quantity:1,unit:'can',status:'owned'};
+ const unknown={name:'White beans',status:'stocked'};
+ const entries=normalizePantry([dry,canned,unknown]);
+ assert.equal(entries.length,3);
+ assert.deepEqual(entries.filter(entry=>matchesPantryAmount('measured',entry)).map(pantryAmountLabel),['500 g','1 can']);
+ assert.equal(pantryFormLabel(dry.name),'Dry');assert.equal(pantryFormLabel(canned.name),'Canned');
+ assert.equal(pantryFormLabel(unknown.name),null);
+ assert.equal(matchesPantryAmount('unknown',unknown),true);
+ assert.equal(matchesPantryAmount('measured',{...dry,quantity:0}),true);
 });
 test('edited and custom pantry payloads retain existing owner boundaries and exclude week confirmations',()=>{
  const entries=normalizePantry([{name:'Rice',quantity:1.5,unit:'cup',status:'low',confirmedFor:'week-1'},{name:'Custom spice',status:'owned'}]);

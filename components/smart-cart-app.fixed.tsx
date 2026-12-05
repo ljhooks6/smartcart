@@ -729,13 +729,9 @@ export function SmartCartApp() {
     displayGroceriesByCategory,
     handleAddCustomItem,
     handleCopyShoppingList,
-    isGroceryOpen,
-    newCustomItem,
     resetGroceryState,
     restoredItems,
     setCustomItemChecked,
-    setGroceryOpen,
-    setNewCustomItem,
     skippedGroceriesByCategory,
     toggleCheckedItem,
     totalCost,hasUnknownPrices,pantryRequirements,
@@ -819,14 +815,14 @@ export function SmartCartApp() {
   const hasMealSurfaceContent =
     Boolean(generatedPlan?.meals?.length) ||
     Boolean(generatedPlan?.desserts?.length);
-  const hasCookSurfaceContent = weeklyMenu.length > 0 || savedDesserts.length > 0;
   const hasVaultSurfaceContent = archivedMeals.length > 0 || Boolean(user);
 
   const activeGroceries = displayGroceriesByCategory.flatMap(([, items]) => items);
   const groceryCount = activeGroceries.length + customItems.length;
   const collectedCount = activeGroceries.filter(item => checkedItems.has(item.item_key)).length + customItems.filter(item => item.isChecked).length;
   const pantryCount = skippedGroceriesByCategory.reduce((count, [, items]) => count + items.length, 0);
-  const hasShoppingSurfaceContent = Boolean(generatedPlan) || hasCookSurfaceContent || groceryCount > 0 || checkPantryItems.length > 0;
+  const loadingKitchen = Boolean(user && (isProfileLoading || cloudLoadingUser === user.id));
+  const kitchenLoadError = cloudSyncMessage.startsWith("Could not load your saved week.") ? cloudSyncMessage : undefined;
   const cookedCount = cookedHistory.key === cookedStorageKey
     ? countCookedThisWeek(cookedHistory.entries) : 0;
   useEffect(() => {
@@ -834,21 +830,31 @@ export function SmartCartApp() {
       const view = readPlannerView(window.location.search);
       setActiveView(view);
       if (view === "vault") setIsVaultOpen(true);
-      if (view === "shop") setGroceryOpen(true);
     }
     syncPlannerView();
     window.addEventListener("popstate", syncPlannerView);
     return () => window.removeEventListener("popstate", syncPlannerView);
-  }, [setGroceryOpen]);
+  }, []);
   function navigateToStage(stage: PlannerView, { focus = true } = {}) {
     const href = plannerHref(stage, window.location.search);
     if (window.location.pathname + window.location.search !== href) window.history.pushState(null, "", href);
     setActiveView(stage);
     if (stage === "vault") setIsVaultOpen(true);
-    if (stage === "shop") setGroceryOpen(true);
     if (focus) window.requestAnimationFrame(() => {
       window.scrollTo({ top: 0, behavior: "instant" });
       document.querySelector<HTMLElement>("[data-planner-heading]")?.focus({ preventScroll: true });
+    });
+  }
+  function openShoppingPantryCheck() {
+    navigateToStage("shop", { focus: false });
+    window.requestAnimationFrame(() => {
+      const disclosure = document.querySelector<HTMLDetailsElement>("[data-shop-pantry-check]");
+      if (!disclosure) {
+        document.querySelector<HTMLElement>("[data-planner-heading]")?.focus();
+        return;
+      }
+      disclosure.open = true;
+      disclosure.querySelector("summary")?.focus();
     });
   }
   const pantryCheck = checkPantryItems.length
@@ -856,7 +862,11 @@ export function SmartCartApp() {
     : undefined;
   const grocerySidebar = (
     <SmartCartGrocerySidebar
+      key={planOwner}
       pantryCheck={pantryCheck}
+      pantryCheckCount={checkPantryItems.length}
+      loading={loadingKitchen}
+      loadError={kitchenLoadError}
       hasUnknownPrices={hasUnknownPrices}
                 {...firstUseGuidance.propsFor("shop")}
                 onEnterStoreMode={() => setIsStoreMode(true)}
@@ -871,10 +881,7 @@ export function SmartCartApp() {
                 customItems={customItems}
                 displayGroceriesByCategory={displayGroceriesByCategory}
                 formatCurrency={formatCurrency}
-                isGroceryOpen={isGroceryOpen}
-                newCustomItem={newCustomItem}
                 onAddCustomItem={handleAddCustomItem}
-                onChangeCustomItem={setNewCustomItem}
                 onCopyShoppingList={handleCopyShoppingList}
                 onRemoveCustomItem={removeCustomItem}
                 onRemoveGroceryItem={removeGroceryItem}
@@ -882,7 +889,6 @@ export function SmartCartApp() {
                 onRestoreSkippedItem={restoreSkippedItem}
                 onSetCustomItemChecked={setCustomItemChecked}
                 onToggleCheckedItem={toggleCheckedItem}
-                onToggleGroceryOpen={() => setGroceryOpen(!isGroceryOpen)}
                 parsedBudget={parsedBudget}
                 rawBudgetPercentage={rawBudgetPercentage}
                 restoredItems={restoredItems}
@@ -2342,17 +2348,22 @@ export function SmartCartApp() {
             vaultCount={archivedMeals.length}
             hasOptions={hasMealSurfaceContent}
             isPlanning={isLoading}
+            loading={loadingKitchen}
+            loadError={kitchenLoadError}
+            onRetryWeek={user ? () => void loadSessionFromCloud(user.id) : undefined}
             onViewProgress={() => generation.setShowProgress(true)}
             onReviewRecovery={generation.recovery ? () => void reviewGenerationRecovery() : undefined}
+            onReviewPantry={openShoppingPantryCheck}
           />
         </PlannerPanel>
         <PlannerPanel view="week" active={activeView === "week"}>{weekDashboard}</PlannerPanel>
         <PlannerPanel view="pantry" active={activeView === "pantry"}>
-          <p className="mb-4 text-sm text-ink/75">Keep your on-hand ingredients current. An unknown amount still needs a quantity check for your week.</p>
-          <div className="rounded-2xl border border-pine/15 bg-[#fffefa] p-4 sm:p-6">
+          <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Track what you have on hand. Use Save Week in Cook to sync your pantry." : "Track what you have on hand for this week. Reusable pantry memory is included with Plus."}</p>
+          {kitchenLoadError && canPersistPantryMemory ? <p role="alert" className="mb-3 rounded-xl border border-berry/25 bg-white p-3 text-sm">{kitchenLoadError}</p> : null}
+          <div>
             {activeView === "pantry" ? (
               pantrySnapshot.owner === planOwner && pantrySnapshot.ready
-                ? <SmartCartPantryEditor entries={pantryEntries} options={pantryQuickSelectOptions} onChange={changePantryEntries} requirements={pantryRequirements} />
+                ? <SmartCartPantryEditor key={planOwner} entries={pantryEntries} options={pantryQuickSelectOptions} onChange={changePantryEntries} requirements={pantryRequirements} />
                 : <p role="status">Loading your pantry…</p>
             ) : null}
           </div>
@@ -2437,17 +2448,7 @@ export function SmartCartApp() {
             </PlannerPanel>
 
             <PlannerPanel view="shop" active={activeView === "shop"}>
-            {hasShoppingSurfaceContent ? (
-              grocerySidebar
-            ) : (
-              <div className="rounded-[1.5rem] border border-dashed border-emerald-200 bg-white px-4 py-10 text-center text-ink/60">
-                <p className="font-display text-2xl text-ink">Your grocery list will appear here</p>
-                <p className="mt-3 text-sm leading-7">
-                  Generate a menu first and MealCaddie will organize what you need to buy.
-                </p>
-                <button type="button" className="mt-2 min-h-11 font-semibold text-pine underline" onClick={() => navigateToStage("plan")}>Open Plan</button>
-              </div>
-            )}
+              {grocerySidebar}
           </PlannerPanel>
 
             <PlannerPanel view="cook" active={activeView === "cook"}>

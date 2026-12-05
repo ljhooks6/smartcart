@@ -3,11 +3,18 @@
 import { useId, useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { normalizePantry, addPantryEntry, type PantryEntry } from "../lib/pantry";
 import { ingredientKey, parseQuantity, isPackageUnit } from "../lib/ingredient-quantity";
-import { PANTRY_PAGE_SIZE, pantryGroups, pantryPickerMatches, pantrySummary } from "../lib/pantry-picker";
+import { PANTRY_PAGE_SIZE, matchesPantryAmount, pantryAmountLabel, pantryFormLabel, pantryGroups, pantryPickerMatches, type PantryAmountFilter } from "../lib/pantry-picker";
 import type { GroceryListItem } from "../lib/grocery-list";
+import { KitchenFilter } from "./planner/kitchen-experience";
+import styles from "./planner/kitchen-experience.module.css";
 
 const control = "min-h-11 w-full min-w-0 rounded-xl border border-pine/30 bg-white px-3 py-2 text-base text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
 const button = "min-h-11 rounded-xl px-3 py-2 text-sm font-semibold text-pine focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pine";
+const amountFilters = [
+  { value: "all", label: "All ingredients" },
+  { value: "measured", label: "Measured" },
+  { value: "unknown", label: "Amount unknown" },
+] as const;
 
 // Only mounted for the one open ingredient. Collapsed inventories have no forms.
 function PantryDetails({ entry, need, onChange, onRemove, onDone }: {
@@ -76,10 +83,19 @@ function InventoryRow({ entry, expanded, searching, need, onOpen, onClose, onCha
 }) {
   const id = useId();
   const rowRef = useRef<HTMLButtonElement>(null);
+  const form = pantryFormLabel(entry.name);
   return <li className="min-w-0 overflow-hidden rounded-xl border border-pine/15 bg-white">
     <button ref={rowRef} type="button" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
       onClick={expanded ? onClose : onOpen} data-pantry-row className="flex min-h-14 w-full min-w-0 items-center justify-between gap-3 px-3 py-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-pine">
-      <span className="min-w-0"><span className="block break-words text-sm font-semibold text-ink">{entry.name}</span><span className="block break-words text-xs leading-5 text-ink/75">{searching ? "Already added · " : ""}{pantrySummary(entry)}</span></span>
+      <span className="min-w-0">
+        <span className="block break-words text-sm font-semibold text-ink">{entry.name}</span>
+        <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink/75">
+          {searching ? <span>Already added</span> : null}
+          <span className={`${styles.quantity} ${entry.quantity === undefined ? styles.unknown : ""}`}>{pantryAmountLabel(entry)}</span>
+          {form ? <span>{form}</span> : null}
+          {entry.status === "low" ? <span>Running low</span> : entry.status === "restock" ? <span>Need to buy</span> : null}
+        </span>
+      </span>
       <span className="shrink-0 text-xs font-semibold text-pine">{expanded ? "Close" : "Edit"}<span className="sr-only"> {entry.name}</span></span>
     </button>
     {expanded ? <div id={id}><PantryDetails entry={entry} need={need} onChange={onChange} onRemove={onRemove}
@@ -97,12 +113,14 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [searchLimit, setSearchLimit] = useState(PANTRY_PAGE_SIZE);
+  const [amountFilter, setAmountFilter] = useState<PantryAmountFilter>("all");
   const id = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const inventoryRef = useRef<HTMLElement>(null);
   const pendingRemoval = useRef<{ targets: HTMLButtonElement[]; top: number } | null>(null);
   const resultsRef = useRef<HTMLUListElement>(null);
   const groups = useMemo(() => pantryGroups(entries, options), [entries, options]);
+  const unknownCount = entries.filter(entry => entry.quantity === undefined).length;
   const searching = !!query.trim();
   const matches = searching ? pantryPickerMatches(entries, options, query) : [];
   const canAddCustom = searching && !!ingredientKey(query) && !matches.some(match => match.exact);
@@ -113,6 +131,7 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
     const entry = next.find(item => ingredientKey(item.name) === key);
     if (!entry) { setMessage("Pantry limit reached. Remove an ingredient before adding another."); return; }
     if (next !== entries) onChange(next);
+    setAmountFilter("all");
     setMessage(next === entries ? `${entry.name} is already added. Edit it below.` : `${entry.name} added. Its amount is unknown until you enter a quantity or confirm enough for this week.`);
     const group = pantryGroups(next, options).find(group => group.entries.some(item => ingredientKey(item.name) === key));
     if (group) {
@@ -157,24 +176,35 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
     const key = ingredientKey(entry.name);
     return <InventoryRow key={key} entry={entry} expanded={expanded === key} searching={searching} need={requirements.find(need => need.item_key === key)}
       onOpen={() => setExpanded(key)} onClose={() => setExpanded(null)}
-      onChange={value => onChange(normalizePantry(entries.map(item => ingredientKey(item.name) === key ? value : item)))}
+      onChange={value => {
+        if (!matchesPantryAmount(amountFilter, value)) setAmountFilter("all");
+        onChange(normalizePantry(entries.map(item => ingredientKey(item.name) === key ? value : item)));
+        setMessage(`${value.name} updated for this week.`);
+      }}
       onRemove={() => remove(entry, key)} />;
   }
 
-  return <section ref={inventoryRef} className="min-w-0 space-y-3 text-ink [overflow-anchor:none]" aria-label="Pantry ingredients">
-    <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-display text-xl text-pine">Your pantry</h3><p className="text-xs text-ink/75">{entries.length} ingredients</p></div>
-    <label htmlFor={id} className="block text-sm font-semibold">Search or add ingredients
-      <input ref={searchRef} id={id} className={`${control} mt-1`} type="search" value={query} maxLength={200}
+  return <section ref={inventoryRef} className={`${styles.layout} [overflow-anchor:none]`} aria-label="Pantry ingredients">
+    <div className={styles.card}>
+    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+      <h2 className={styles.introTitle}>Your pantry</h2>
+      <p className="text-sm text-ink/75">{entries.length} {entries.length === 1 ? "ingredient" : "ingredients"} · {unknownCount} amount{unknownCount === 1 ? "" : "s"} unknown</p>
+    </div>
+    <label htmlFor={id} className="mb-1 block text-sm font-semibold">Search or add ingredients</label>
+    <div className={styles.pantrySearch}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6" /><path d="m15 15 6 6" /></svg>
+      <input ref={searchRef} id={id} className={control} type="search" value={query} maxLength={200}
         aria-describedby={`${id}-help ${id}-status`} aria-controls={searching ? `${id}-results` : undefined}
         onChange={event => { setQuery(event.target.value); setExpanded(null); setSearchLimit(PANTRY_PAGE_SIZE); setMessage(""); }}
         onKeyDown={event => {
           if (event.key === "Enter") event.preventDefault();
           if (event.key === "ArrowDown") { event.preventDefault(); resultsRef.current?.querySelector<HTMLButtonElement>("button")?.focus(); }
           if (event.key === "Escape") { event.preventDefault(); setQuery(""); setExpanded(null); }
-        }} placeholder="Search your pantry and ingredient suggestions" />
-    </label>
-    <p id={`${id}-help`} className="text-xs leading-5 text-ink/75">Search by name or alias, then choose Edit or Add. Amount unknown means the ingredient is on hand, not that you have enough. Quantities change only when you edit them.</p>
-    <p id={`${id}-status`} role="status" aria-live="polite" className="text-sm">{message || (searching ? `${matches.length} matches, ordered by relevance. Already-added ingredients have Edit.` : "Open a category to view or edit ingredients.")}</p>
+        }} placeholder="e.g., chickpeas or olive oil" />
+    </div>
+    <p id={`${id}-help`} className="mt-2 text-sm text-ink/75">Search your pantry and ingredient suggestions. An unknown amount still needs a quantity check.</p>
+    <p id={`${id}-status`} role="status" aria-live="polite" className="mt-2 text-sm font-medium">{message || (searching ? `${matches.length} matches, ordered by relevance. Already-added ingredients have Edit.` : "")}</p>
+    </div>
     {searching ? <div onKeyDown={event => { if (event.key === "Escape" && event.target instanceof HTMLButtonElement) { event.preventDefault(); setQuery(""); setExpanded(null); searchRef.current?.focus(); } }}>
       <ul id={`${id}-results`} ref={resultsRef} aria-label="Ingredient search results" className="space-y-2">
         {matches.slice(0, searchLimit).map(match => match.entry ? row(match.entry) : <li key={match.key}>
@@ -188,22 +218,27 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
       {matches.length > searchLimit ? <button type="button" className={`${button} mt-2 underline`} onClick={() => setSearchLimit(current => current + PANTRY_PAGE_SIZE)}>Show more matches ({matches.length - searchLimit} remaining)</button> : null}
       {!matches.length && !canAddCustom ? <p className="text-sm">Enter an ingredient name to see suggestions.</p> : null}
       <button type="button" className={`${button} mt-2 underline`} onClick={() => { setQuery(""); setExpanded(null); searchRef.current?.focus(); }}>Clear search</button>
-    </div> : <div className="space-y-2">
-      {!entries.length ? <p className="rounded-xl bg-cream p-3 text-sm">Your pantry is empty. Search above to add an ingredient.</p> : null}
+    </div> : <>
+      {entries.length ? <KitchenFilter label="Filter pantry by measured amount" value={amountFilter} choices={amountFilters} onChange={next => { setExpanded(null); setAmountFilter(next); }} /> : null}
+      {!entries.length ? <p className={styles.empty}>Your pantry is empty. Search above to add an ingredient.</p> : null}
+      {entries.length && !entries.some(entry => matchesPantryAmount(amountFilter, entry)) ? <p role="status" className={styles.empty}>No pantry ingredients match this filter.</p> : null}
+      <div className={styles.pantryGroups}>
       {groups.map((group, index) => {
+        const visibleEntries = group.entries.filter(entry => matchesPantryAmount(amountFilter, entry));
+        if (!visibleEntries.length) return null;
         const isOpen = !!openCategories[group.name];
         const limit = limits[group.name] ?? PANTRY_PAGE_SIZE;
-        return <div key={group.name} data-pantry-group className="min-w-0 rounded-2xl border border-pine/15 bg-white/60">
-          <h4><button type="button" data-pantry-category aria-expanded={isOpen} aria-controls={isOpen ? `${id}-category-${index}` : undefined}
+        return <div key={group.name} data-pantry-group className={styles.inventoryGroup}>
+          <h3><button type="button" data-pantry-category aria-expanded={isOpen} aria-controls={isOpen ? `${id}-category-${index}` : undefined}
             onClick={() => { setOpenCategories(current => ({ ...current, [group.name]: !isOpen })); if (isOpen && group.entries.some(entry => ingredientKey(entry.name) === expanded)) setExpanded(null); }}
             className={`${button} flex w-full min-w-0 items-center justify-between gap-3 text-left`}>
-            <span className="min-w-0 break-words">{group.name} <span className="font-normal">({group.entries.length})</span></span><span aria-hidden="true" className="shrink-0">{isOpen ? "−" : "+"}</span>
-          </button></h4>
-          {isOpen ? <div id={`${id}-category-${index}`} className="px-2 pb-2"><ul aria-label={`${group.name} inventory`} className="space-y-1">{group.entries.slice(0, limit).map(row)}</ul>
-            {group.entries.length > limit ? <button type="button" className={`${button} mt-2 underline`} onClick={() => setLimits(current => ({ ...current, [group.name]: limit + PANTRY_PAGE_SIZE }))}>Show more in {group.name} ({group.entries.length - limit} remaining)</button> : null}
+            <span className="min-w-0 break-words">{group.name} <span className="font-normal">({visibleEntries.length})</span></span><span aria-hidden="true" className="shrink-0">{isOpen ? "−" : "+"}</span>
+          </button></h3>
+          {isOpen ? <div id={`${id}-category-${index}`} className="px-2 pb-2"><ul aria-label={`${group.name} inventory`} className="space-y-1">{visibleEntries.slice(0, limit).map(row)}</ul>
+            {visibleEntries.length > limit ? <button type="button" className={`${button} mt-2 underline`} onClick={() => setLimits(current => ({ ...current, [group.name]: limit + PANTRY_PAGE_SIZE }))}>Show more in {group.name} ({visibleEntries.length - limit} remaining)</button> : null}
           </div> : null}
         </div>;
       })}
-    </div>}
+    </div></>}
   </section>;
 }
