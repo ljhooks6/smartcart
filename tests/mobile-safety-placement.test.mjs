@@ -12,6 +12,7 @@ function loadComponent(file) {
   const compiled = { exports: {} };
   const source = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   new Function('require', 'module', 'exports', source)(name => {
+    if (name.endsWith('.css')) return {};
     if (name.startsWith('@/') || name.startsWith('.')) {
       const base = name.startsWith('@/') ? path.resolve(name.slice(2)) : path.resolve(path.dirname(file), name);
       return loadComponent(/\.tsx?$/.test(base)?base:existsSync(base + '.tsx') ? base + '.tsx' : base + '.ts');

@@ -7,7 +7,7 @@ import {readFileSync,existsSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 const require=createRequire(import.meta.url);
-function load(file){const module={exports:{}};const source=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;new Function('require','module','exports',source)(name=>{if(name.startsWith('.')||name.startsWith('@/')){const base=name.startsWith('@/')?path.resolve(name.slice(2)):path.resolve(path.dirname(file),name);return load(/\.tsx?$/.test(base)?base:existsSync(base+'.tsx')?base+'.tsx':base+'.ts');}return require(name);},module,module.exports);return module.exports;}
+function load(file){const compiled={exports:{}};const source=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;new Function('require','module','exports',source)(name=>{if(name.endsWith('.css'))return {};if(name.startsWith('.')||name.startsWith('@/')){const base=name.startsWith('@/')?path.resolve(name.slice(2)):path.resolve(path.dirname(file),name);return load(/\.tsx?$/.test(base)?base:existsSync(base+'.tsx')?base+'.tsx':base+'.ts');}return require(name);},compiled,compiled.exports);return compiled.exports;}
 const noop=()=>{};
 
 test('Review renders effective household restrictions while the editable weekly preference remains separate',()=>{
@@ -72,7 +72,7 @@ test('final requests are editable only on Review and neither field is required',
 test('pantry starts compact with unknown-amount guidance, without mounting edit forms',()=>{
  const {SmartCartPantryEditor}=load(path.resolve('components/smart-cart-pantry-editor.tsx'));
  const html=renderToStaticMarkup(React.createElement(SmartCartPantryEditor,{entries:[{name:'Rice',status:'owned'}],options:{Staples:['Rice']},onChange:noop,requirements:[{item_key:'rice',needed_amount:'2 cups',requirement_key:'current'}]}));
- assert.match(html,/Amount unknown/);assert.match(html,/not that you have enough/);assert.match(html,/Staples/);assert.match(html,/aria-expanded="false"/);
+ assert.match(html,/Amount unknown/);assert.match(html,/unknown amount still needs a quantity check/);assert.match(html,/Staples/);assert.match(html,/aria-expanded="false"/);
  assert.doesNotMatch(html,/Quantity \(optional\)|<select|Remove Rice from pantry/);
  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
 });
@@ -82,7 +82,8 @@ test('71 pantry entries render category disclosures rather than 71 hidden editor
  const entries=Array.from({length:71},(_,i)=>({name:`Custom ingredient ${i}`,status:'owned',quantity:i,unit:'each'}));
  const html=renderToStaticMarkup(React.createElement(SmartCartPantryEditor,{entries,options:{},onChange:noop}));
  assert.match(html,/71 ingredients/);assert.match(html,/Other &amp; custom/);
- assert.equal((html.match(/<input/g)||[]).length,1);
+ assert.equal((html.match(/type="search"/g)||[]).length,1);
+ assert.equal((html.match(/type="radio"/g)||[]).length,3);
  assert.doesNotMatch(html,/<select|Custom ingredient 70|Quantity \(optional\)/);
  assert.doesNotMatch(html,/overflow-y-auto|max-h-/);
 });
@@ -99,7 +100,7 @@ test('day controls expose occupancy and the explicit swap, including a way to re
 
 test('Shop renders shortages and incomplete prices without claiming a zero-cost budget',()=>{
  const {SmartCartGrocerySidebar}=load(path.resolve('components/smart-cart-grocery-sidebar.tsx'));
- const props=new Proxy({displayGroceriesByCategory:[['Produce',[{category:'Produce',name:'Carrot',item_key:'carrot',estimated_price:0,price_status:'unavailable',needed_amount:'3',shortage_amount:'1',pantry_note:'Pantry: 2 each available.',meal_names:['Soup','Roast']}]]],skippedGroceriesByCategory:[],restoredItems:[],checkedItems:new Set(),customItems:[],isGroceryOpen:true,hasUnknownPrices:true,totalCost:0,parsedBudget:60,budgetPercentage:0,rawBudgetPercentage:0,budgetStatusLabel:'Budget check pending',budgetStatusTextClass:'text-ink/65',budgetProgressBarClass:'bg-stone-400',formatCurrency:n=>`$${n.toFixed(2)}`,newCustomItem:''},{get:(o,k)=>typeof k==='string'&&k.startsWith('on')?noop:o[k]});
+ const props=new Proxy({displayGroceriesByCategory:[['Produce',[{category:'Produce',name:'Carrot',item_key:'carrot',estimated_price:0,price_status:'unavailable',needed_amount:'3',shortage_amount:'1',pantry_note:'Pantry: 2 each available.',meal_names:['Soup','Roast']}]]],skippedGroceriesByCategory:[],restoredItems:[],checkedItems:new Set(),customItems:[],hasUnknownPrices:true,totalCost:0,parsedBudget:60,budgetPercentage:0,rawBudgetPercentage:0,budgetStatusLabel:'Budget check pending',budgetStatusTextClass:'text-ink/65',budgetProgressBarClass:'bg-stone-400',formatCurrency:n=>`$${n.toFixed(2)}`},{get:(o,k)=>typeof k==='string'&&k.startsWith('on')?noop:o[k]});
  const html=renderToStaticMarkup(React.createElement(SmartCartGrocerySidebar,props));
  assert.match(html,/Recipes use 3/);assert.match(html,/Still need 1/);assert.match(html,/Pantry: 2 each available/);assert.match(html,/Estimate unavailable/);assert.doesNotMatch(html,/\$0\.00/);assert.match(html,/incomplete estimate cannot verify your budget/);
  for(const label of html.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/g))assert.doesNotMatch(label[1],/<button/);

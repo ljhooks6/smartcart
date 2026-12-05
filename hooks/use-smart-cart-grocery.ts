@@ -66,8 +66,6 @@ export function useSmartCartGrocery({
   const removedGroceryItems = ownedShopping.removed;
   const customItems = ownedShopping.custom;
   const [copied, setCopied] = useState(false);
-  const [isGroceryOpen, setIsGroceryOpen] = useState(false);
-  const [newCustomItem, setNewCustomItem] = useState("");
 
   const complete = useMemo(() => deriveGroceryLists({
     fullyStocked, runningLow, restock, weeklyMenu, savedDesserts, pantryItems,pantryEntries, restoredItems, pantryDecisions: ownedShopping.pantryDecisions,
@@ -174,23 +172,20 @@ export function useSmartCartGrocery({
     }
   }
 
-  function handleAddCustomItem() {
-    if (!safeTrim(newCustomItem)) {
-      return;
-    }
+  function handleAddCustomItem(value: string) {
+    const name = safeTrim(value);
+    if (!name || loadedStorageKey !== storageKey) return false;
 
     dispatchShopping({ type: "custom-add", item: {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      name: safeTrim(newCustomItem), isChecked: false,
+      name, isChecked: false,
     } });
-    setNewCustomItem("");
+    return true;
   }
 
   function resetGroceryState() {
     dispatchShopping({ type: "reset" });
     setCopied(false);
-    setIsGroceryOpen(false);
-    setNewCustomItem("");
   }
 
   return {
@@ -202,15 +197,11 @@ export function useSmartCartGrocery({
     displayGroceriesByCategory,
     handleAddCustomItem,
     handleCopyShoppingList,
-    isGroceryOpen,
-    newCustomItem,
     resetGroceryState,
     restoredItems,
     setCustomItemChecked: (id: string, isChecked: boolean) => dispatchShopping({ type: "custom-check", id, checked: isChecked }),
     undoMessage: ownedShopping.undo?.message ?? null,
     undoLastGroceryAction: () => dispatchShopping({ type: "undo" }),
-    setGroceryOpen: setIsGroceryOpen,
-    setNewCustomItem,
     skippedGroceriesByCategory,
     toggleCheckedItem,
     totalCost,
