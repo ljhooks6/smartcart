@@ -112,12 +112,19 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
     const pantry = new Map(entries.map(e => [getIngredientKey(e.name), e]));
     const ledger = new StockLedger([...pantryEntries, ...entries.filter(entry =>
         !pantryEntries.some(original => getIngredientKey(original.name) === getIngredientKey(entry.name)))]);
-    const all = aggregateIngredientItems([...weeklyMenu, ...savedDesserts].flatMap(m => (m.ingredients ?? [])
+    const sources = [...weeklyMenu, ...savedDesserts].flatMap(m => (m.ingredients ?? [])
         .filter(i => m.recipeMode !== "pantry-only" || getIngredientKey(i.name) !== "water")
-        .map(i => ({ ...i, mealName: m.name || "Selected meal", mealNotes: m.notes || "", pantryOnly:m.recipeMode==="pantry-only" }))));
+        .map(i => ({ ...i, mealName: m.name || "Selected meal", mealNotes: m.notes || "", pantryOnly:m.recipeMode==="pantry-only" })));
+    const ordinary = aggregateIngredientItems(sources.filter(source=>!source.pantryOnly));
+    const ordinaryKeys = new Set(ordinary.map(item=>item.item_key));
+    const strict = aggregateIngredientItems(sources.filter(source=>source.pantryOnly)).map(item=>ordinaryKeys.has(item.item_key)
+        ? {...item,item_key:`pantry-plan:${item.item_key}`,requirement_key:`pantry-plan:${item.requirement_key}`} : item);
+    // Allocate confirmed Pantry Only requirements first from the same ledger.
+    // Only ordinary requirements can produce remaining purchases in a mixed week.
+    const all = [...strict,...ordinary];
     const derivedGroceryList: GroceryListItem[] = [], skippedGroceryList: GroceryListItem[] = [], checkPantryList: GroceryListItem[] = [];
     for (const item of all) {
-        const entry = pantry.get(item.item_key), forced = restoredItems.includes(item.item_key), quantities = item.requirements ?? [];
+        const entry = pantry.get(getIngredientKey(item.name)), forced = restoredItems.includes(item.item_key), quantities = item.requirements ?? [];
         const decisionKey = JSON.stringify([item.requirement_key, entry?.quantity, entry?.unit, entry?.status]);
         item.pantry_decision_key = decisionKey;
         const storedDecision = pantryDecisions[item.item_key];
@@ -175,7 +182,7 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
             else derivedGroceryList.push(result);
         }
     }
-    const recipeKeys = new Set(all.map(i => i.item_key));
+    const recipeKeys = new Set(all.map(i => getIngredientKey(i.name)));
     for (const entry of entries.filter(e => e.status === "restock")) {
         const key = getIngredientKey(entry.name), item_key = `restock-${key}`;
         if (recipeKeys.has(key) || removedGroceryItems.includes(item_key))

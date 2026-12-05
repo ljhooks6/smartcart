@@ -9,6 +9,7 @@ import type { GroceryListItem } from "../lib/grocery-list";
 type CustomItem = { id: string; name: string; isChecked: boolean };
 type GroceryGroups = [string, GroceryListItem[]][];
 type Props = FirstUseGuidanceProps & {
+  purchaseTransfer?: ReactNode;
   onEnterStoreMode: () => void;
   undoMessage: string | null;
   onUndo: () => void;
@@ -70,7 +71,7 @@ export function SmartCartGrocerySidebar({
   displayGroceriesByCategory, pantryCheck, pantryCheckCount = 0, formatCurrency, onAddCustomItem,
   onCopyShoppingList, onRemoveCustomItem, onRemoveGroceryItem, onRemoveRestoredItem, onRestoreSkippedItem,
   onSetCustomItemChecked, onToggleCheckedItem, parsedBudget, rawBudgetPercentage, restoredItems,
-  skippedGroceriesByCategory, totalCost, hasUnknownPrices = false, loading = false, loadError,
+  skippedGroceriesByCategory, totalCost, hasUnknownPrices = false, loading = false, loadError, purchaseTransfer,
 }: Props) {
   const [filter, setFilter] = useState<ListFilter>("all");
   const [newCustomItem, setNewCustomItem] = useState("");
@@ -95,6 +96,7 @@ export function SmartCartGrocerySidebar({
     <CollectionProgress total={total} collected={collected}>
       <button type="button" className={styles.primary} onClick={onEnterStoreMode} disabled={!total && !pantryCheck}>Enter Store Mode</button>
     </CollectionProgress>
+    {purchaseTransfer}
     <div aria-live="polite">
       {progressLabel ? <p className={styles.lede}>{progressLabel}{pantryCheck ? " Pantry questions are still open." : ""}</p> : null}
       {undoMessage ? <div className={styles.subactions}><p>{undoMessage}</p><button type="button" className={styles.secondary} onClick={onUndo}>Undo</button></div> : null}
