@@ -35,6 +35,7 @@ type SmartCartContextFormProps = {
   pantryEntries?:PantryEntry[];
   onPantryEntriesChange?:(entries:PantryEntry[])=>void;
   pantryRequirements?:GroceryListItem[];
+  pantryEditorVisible?: boolean;
   adventureLevelOptions: readonly string[];
   step?: number;
   onStepChange: (step: number) => void;
@@ -64,7 +65,7 @@ type SmartCartContextFormProps = {
 export function SmartCartContextForm({
   adventureLevelOptions,
   effectiveDiet,settingsReady=true,settingsNotice,onRetrySettings,
-  pantryEntries=[],onPantryEntriesChange=()=>{},pantryRequirements=[],
+  pantryEntries=[],onPantryEntriesChange=()=>{},pantryRequirements=[],pantryEditorVisible=true,
   step = 0,
   onStepChange,
   canQuickReview,
@@ -285,7 +286,7 @@ export function SmartCartContextForm({
           </label>)}</div>
         </fieldset>
         <p className="text-sm">Adding pantry ingredients is optional when you’re open to shopping. Exact amounts are optional.</p>
-        <section className="min-w-0 rounded-3xl border border-pine/20 bg-white p-4"><SmartCartPantryEditor entries={pantryEntries} options={pantryQuickSelectOptions} onChange={onPantryEntriesChange} requirements={pantryRequirements}/></section>
+        {pantryEditorVisible ? <section className="min-w-0 rounded-3xl border border-pine/20 bg-white p-4"><SmartCartPantryEditor entries={pantryEntries} options={pantryQuickSelectOptions} onChange={onPantryEntriesChange} requirements={pantryRequirements}/></section> : null}
 
       </> : null}
       {step === 4 ? <>

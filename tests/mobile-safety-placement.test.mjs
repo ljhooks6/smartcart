@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 const require = createRequire(import.meta.url);
 function loadComponent(file) {
-  const module = { exports: {} };
+  const compiled = { exports: {} };
   const source = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   new Function('require', 'module', 'exports', source)(name => {
     if (name.startsWith('@/') || name.startsWith('.')) {
@@ -17,8 +17,8 @@ function loadComponent(file) {
       return loadComponent(/\.tsx?$/.test(base)?base:existsSync(base + '.tsx') ? base + '.tsx' : base + '.ts');
     }
     return require(name);
-  }, module, module.exports);
-  return module.exports;
+  }, compiled, compiled.exports);
+  return compiled.exports;
 }
 
 test('the full application layout keeps the planning form inside Plan on mobile, with no global allergy paragraph', () => {
@@ -30,9 +30,8 @@ test('the full application layout keeps the planning form inside Plan on mobile,
     ts.forEachChild(node, child => visit(child, [...ancestors, node]));
   }
   visit(file);
-  assert.equal(forms.length, 2); // mobile and desktop implementations
-  assert.ok(forms.some(parents => parents.some(n => ts.isJsxElement(n) && n.openingElement.tagName.getText(file) === 'section' && n.openingElement.getText(file).includes('activeMobileTab === "plan"'))));
-  assert.ok(forms.some(parents => parents.some(n => ts.isJsxElement(n) && n.openingElement.getText(file).includes('className="hidden md:block"'))));
+  assert.equal(forms.length, 1); // same form and safety content at every width
+  assert.ok(forms[0].some(n => ts.isJsxElement(n) && n.openingElement.tagName.getText(file) === 'PlannerPanel' && n.openingElement.getText(file).includes('activeView === "plan"')));
   assert.doesNotMatch(source, /Saved recipes and grocery lists are not verified for allergies/);
   assert.doesNotMatch(source, /<p[^>]*role="note"[^>]*>Allergy-dependent/);
 });

@@ -12,7 +12,10 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import { signInMealCaddieEmail, signInMealCaddieGoogle } from "../lib/auth-redirect";
 import { PersonalizedWelcome } from "./account-personalization";
-import { MealCaddieLogo } from "./mealcaddie-logo";
+import { PlannerPanel, PlannerShell } from "./planner/planner-shell";
+import { TodaySummary } from "./planner/today-summary";
+import { SmartCartPantryEditor } from "./smart-cart-pantry-editor";
+import { plannerHref, readPlannerView, type PlannerView } from "../lib/planner-view";
 import { SmartCartGenerationProgress } from "./smart-cart-generation-progress";
 import { useGenerationJob } from "../hooks/use-generation-job";
 import type { GenerationJob } from "../lib/generation-request";
@@ -31,10 +34,10 @@ import { recoverWeekDraft, weekDraftKey, weekSnapshot, saveErrorMessage } from "
 import { SmartCartCookSections } from "./smart-cart-cook-sections";
 import { SmartCartFeedback } from "./smart-cart-feedback";
 import { SmartCartGrocerySidebar } from "./smart-cart-grocery-sidebar";
-import { SmartCartHeroHeader } from "./smart-cart-hero-header";
+
 import { SmartCartAccountDialog } from "./smart-cart-account-dialog";
 import { SmartCartScheduleDialog } from "./smart-cart-schedule-dialog";
-import { bindNewMealOwner, mealsForOwner, assignCookingDay, normalizeCookingDay, setCookingDay, replaceScheduledRecipe, type CookingDay } from "../lib/meal-schedule";
+import { bindNewMealOwner, mealsForOwner, assignCookingDay, normalizeCookingDay, setCookingDay, replaceScheduledRecipe, sortScheduledMeals, type CookingDay } from "../lib/meal-schedule";
 import { replacementIngredientItems } from "../lib/recipe-ingredients";
 import { SmartCartWelcome } from "./smart-cart-welcome";
 import { SmartCartLibrarySections } from "./smart-cart-library-sections";
@@ -125,7 +128,7 @@ type ReplaceDessertResponse = {
 };
 
 type ToastTone = "success" | "error" | "info";
-type MobileTab = "week" | "plan" | "meals" | "shop" | "cook" | "vault";
+
 type ActionGuidancePreferences = {
   skipPermanentDeleteConfirm: boolean;
   skipRemoveFromMenuConfirm: boolean;
@@ -207,145 +210,6 @@ const equipmentOptions = [
 
 
 const SMART_CART_WAITLIST_ENDPOINT = "https://formspree.io/f/mqegdoly";
-const mobileTabs: Array<{
-  id: MobileTab;
-  label: string;
-  shortLabel: string;
-  eyebrow: string;
-  description: string;
-  accentClass: string;
-  badgeClass: string;
-  panelClass: string;
-  shellClass: string;
-  headerClass: string;
-  statusClass: string;
-}> = [
-  {
-    id: "plan",
-    label: "Plan",
-    shortLabel: "Plan",
-    eyebrow: "Planner",
-    description: "Set the week up once around budget, pantry, time, and taste.",
-    accentClass: "text-orange-700",
-    badgeClass: "bg-orange-100 text-orange-700",
-    panelClass: "border-orange-200 bg-[#fff7eb]",
-    shellClass: "border-orange-200/80 bg-[#fff7eb]/95",
-    headerClass: "border-orange-200 bg-gradient-to-r from-orange-100 via-amber-50 to-white",
-    statusClass: "bg-white text-orange-700 shadow-sm",
-  },
-  {
-    id: "meals",
-    label: "Meals",
-    shortLabel: "Meals",
-    eyebrow: "Dinner flow",
-    description: "Review breakfast, lunch, dinner, Sweet Treats, and swaps.",
-    accentClass: "text-berry",
-    badgeClass: "bg-rose-100 text-berry",
-    panelClass: "border-rose-200 bg-[#fff8fb]",
-    shellClass: "border-rose-200/80 bg-[#fff8fb]/95",
-    headerClass: "border-rose-200 bg-gradient-to-r from-rose-100 via-pink-50 to-white",
-    statusClass: "bg-white text-berry shadow-sm",
-  },
-  {
-    id: "shop",
-    label: "Shop",
-    shortLabel: "Shop",
-    eyebrow: "Grocery run",
-    description: "Use the shopping list, budget progress, and pantry checks together.",
-    accentClass: "text-emerald-700",
-    badgeClass: "bg-emerald-100 text-emerald-700",
-    panelClass: "border-emerald-200 bg-[#f4fbf7]",
-    shellClass: "border-emerald-200/80 bg-[#f4fbf7]/95",
-    headerClass: "border-emerald-200 bg-gradient-to-r from-emerald-100 via-green-50 to-white",
-    statusClass: "bg-white text-emerald-700 shadow-sm",
-  },
-  {
-    id: "cook",
-    label: "Cook",
-    shortLabel: "Cook",
-    eyebrow: "Ready to cook",
-    description: "Keep this week's meals handy and clear cooked items safely.",
-    accentClass: "text-pine",
-    badgeClass: "bg-amber-100 text-pine",
-    panelClass: "border-amber-200 bg-[#f8f4ec]",
-    shellClass: "border-amber-200/80 bg-[#f8f4ec]/95",
-    headerClass: "border-amber-200 bg-gradient-to-r from-amber-100 via-orange-50 to-white",
-    statusClass: "bg-white text-pine shadow-sm",
-  },
-  {
-    id: "vault",
-    label: "Vault",
-    shortLabel: "Vault",
-    eyebrow: "Saved library",
-    description: "Save favorites, sync your week, and track what is coming next.",
-    accentClass: "text-amber-800",
-    badgeClass: "bg-amber-100 text-amber-800",
-    panelClass: "border-amber-200 bg-[#f7f1e7]",
-    shellClass: "border-amber-200/80 bg-[#f7f1e7]/95",
-    headerClass: "border-amber-200 bg-gradient-to-r from-amber-100 via-yellow-50 to-white",
-    statusClass: "bg-white text-amber-800 shadow-sm",
-  },
-  {
-    id: "week", label: "Your Week", shortLabel: "Week", eyebrow: "Weekly overview",
-    description: "Your meals, shopping progress, and next step in one place.",
-    accentClass: "text-pine", badgeClass: "bg-green-100 text-pine",
-    panelClass: "border-pine/20 bg-[#fffdf8]", shellClass: "border-pine/20 bg-[#fffdf8]/95",
-    headerClass: "border-pine/20 bg-white", statusClass: "bg-white text-pine shadow-sm",
-  },
-];
-
-function MobileTabIcon({
-  tab,
-  className = "h-4 w-4",
-}: {
-  tab: MobileTab;
-  className?: string;
-}) {
-  if (tab === "plan" || tab === "week") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path
-          d="M8 5.5h8M8 9.5h8M8 13.5h5M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 0v2.5"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="1.8"
-        />
-      </svg>
-    );
-  }
-
-  if (tab === "meals") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path d="M7 4v7M10 4v7M7 8h3M15 4v16M19 4v7c0 1.657-1.343 3-3 3h-1" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-
-  if (tab === "shop") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path d="M4.5 7h15l-1.5 8.5H7L4.5 7Zm0 0-.6-2.5H2.5M9 19a.75.75 0 1 1-1.5 0A.75.75 0 0 1 9 19Zm8 0a.75.75 0 1 1-1.5 0A.75.75 0 0 1 17 19Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-
-  if (tab === "cook") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path d="M6 8h12M8 12h8M10 16h4M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-      <path d="M12 4.5 6 7.5v4.8c0 3.4 2.16 6.58 6 7.7 3.84-1.12 6-4.3 6-7.7V7.5l-6-3Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-    </svg>
-  );
-}
-
 const safeTrim = (val: any) => (typeof val === "string" ? val.trim() : "");
 
 function formatCurrency(value: number) {
@@ -506,11 +370,11 @@ export function SmartCartApp() {
     new Set(),
   );
   const [hasLoadedGeneratedPlan, setHasLoadedGeneratedPlan] = useState(false);
-  const [activeMobileTab, setActiveMobileTab] = useState<MobileTab>("week");
+  const [activeView, setActiveView] = useState<PlannerView>("week");
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [mealToSchedule, setMealToSchedule] = useState<{ meal: MealPlanItem; fromVault: boolean;editing?:boolean } | null>(null);
   useEffect(() => { setMealToSchedule(null); }, [user?.id]);
-  const mobileScrollPositions = useRef<Partial<Record<MobileTab, number>>>({});
+
   const [isStoreMode, setIsStoreMode] = useState(false);
   const [cookedHistory, setCookedHistory] = useState<{ key: string; entries: Array<{ name: string; cookedAt: string }> }>({ key: "", entries: [] });
   const [mealUndo, setMealUndo] = useState<{
@@ -652,7 +516,7 @@ export function SmartCartApp() {
         setHasResolvedAuthSession(true);
         if (event === "SIGNED_OUT" || currentUserId.current !== nextUser?.id) {
           setHasContinuedAsGuest(false);
-          setActiveMobileTab("week");
+          setActiveView(readPlannerView(window.location.search));
         }
         void loadMembershipProfile(nextUser);
       }
@@ -715,7 +579,14 @@ export function SmartCartApp() {
       const form=source?reconcileHousehold({...initialFormState,...source.form},snapshot,source.householdBasis,source.weeklyOverrides):{...initialFormState,...(snapshot.preferences.complete?weeklyHouseholdDefaults(snapshot.preferences):{})};
       return {owner:planOwner,form:{...form,pantryItems:"",includeBreakfast:false,includeLunch:false},step:source&&Number.isInteger(source.step)?Math.min(5,Math.max(0,source.step)):0,returning:!!source||snapshot.preferences.complete,householdBasis:snapshot.preferences,householdRevision:snapshot.revision,weeklyOverrides:Array.isArray(source?.weeklyOverrides)?source.weeklyOverrides.filter(key=>typeof key==="string"):[],originalUnreadableDiet:source?.originalUnreadableDiet??(source?.form&&typeof source.form.diet!=="string"?source.form.diet:undefined),settingsNotice:snapshot.malformed?"Saved kitchen settings need review. Your original data and weekly draft are preserved.":source?"Current kitchen restrictions are included below. Deliberate weekly choices are kept; unchanged inherited defaults follow your kitchen settings. Saved meals are unchanged.":""};
     });
-    if(user)try{const key=`mealcaddie-household-ready:${user.id}`;if(sessionStorage.getItem(key)==="yes"){sessionStorage.removeItem(key);setActiveMobileTab("plan");}}catch{/* Review and server checks do not depend on storage. */}
+    if (user) try {
+      const key = `mealcaddie-household-ready:${user.id}`;
+      if (sessionStorage.getItem(key) === "yes") {
+        sessionStorage.removeItem(key);
+        window.history.replaceState(null, "", plannerHref("plan", window.location.search));
+        setActiveView("plan");
+      }
+    } catch { /* Review and server checks do not depend on storage. */ }
   },[hasResolvedAuthSession,planOwner,planningKey,user,household.snapshot]);
 
   useEffect(() => {
@@ -790,14 +661,6 @@ export function SmartCartApp() {
   }, [generatedPlan, hasLoadedGeneratedPlan, persistGeneratedPlan]);
 
 
-
-  useEffect(() => {
-    if (typeof window === "undefined" || window.innerWidth >= 768) {
-      return;
-    }
-
-    window.scrollTo({ top: mobileScrollPositions.current[activeMobileTab] ?? 0, behavior: "instant" });
-  }, [activeMobileTab]);
 
   const pantryEntries=useMemo(()=>pantrySnapshot.owner===planOwner&&pantrySnapshot.ready?normalizePantry([...Array.from(fullyStocked,name=>({name,status:"stocked"})),...Array.from(runningLow,name=>({name,status:"low"})),...Array.from(restock,name=>({name,status:"restock"})),...formState.pantryItems.split(",").map(v=>v.trim()).filter(Boolean),...pantrySnapshot.entries]):[],[pantrySnapshot,planOwner,fullyStocked,runningLow,restock,formState.pantryItems]);
   const combinedPantryItems=useMemo(()=>formState.mealSourceMode === "pantry-only" ? generationPantryNames(pantryEntries) : pantryNames(pantryEntries),[pantryEntries,formState.mealSourceMode]);
@@ -952,7 +815,7 @@ export function SmartCartApp() {
       : rawBudgetPercentage >= 80
         ? "text-yellow-600"
         : "text-green-600";
-  const activeTabMeta = mobileTabs.find((tab) => tab.id === activeMobileTab) ?? mobileTabs[0];
+
   const hasMealSurfaceContent =
     Boolean(generatedPlan?.meals?.length) ||
     Boolean(generatedPlan?.desserts?.length);
@@ -966,14 +829,26 @@ export function SmartCartApp() {
   const hasShoppingSurfaceContent = Boolean(generatedPlan) || hasCookSurfaceContent || groceryCount > 0 || checkPantryItems.length > 0;
   const cookedCount = cookedHistory.key === cookedStorageKey
     ? countCookedThisWeek(cookedHistory.entries) : 0;
-  function navigateToStage(stage: MobileTab) {
-    if (window.innerWidth < 768) mobileScrollPositions.current[activeMobileTab] = window.scrollY;
-    setActiveMobileTab(stage);
+  useEffect(() => {
+    function syncPlannerView() {
+      const view = readPlannerView(window.location.search);
+      setActiveView(view);
+      if (view === "vault") setIsVaultOpen(true);
+      if (view === "shop") setGroceryOpen(true);
+    }
+    syncPlannerView();
+    window.addEventListener("popstate", syncPlannerView);
+    return () => window.removeEventListener("popstate", syncPlannerView);
+  }, [setGroceryOpen]);
+  function navigateToStage(stage: PlannerView, { focus = true } = {}) {
+    const href = plannerHref(stage, window.location.search);
+    if (window.location.pathname + window.location.search !== href) window.history.pushState(null, "", href);
+    setActiveView(stage);
     if (stage === "vault") setIsVaultOpen(true);
     if (stage === "shop") setGroceryOpen(true);
-    window.requestAnimationFrame(() => {
-      if (window.innerWidth < 768) window.scrollTo({ top: mobileScrollPositions.current[stage] ?? 0, behavior: "instant" });
-      else (document.getElementById(`desktop-${stage}`) ?? document.getElementById("desktop-meals"))?.scrollIntoView({ block: "start", behavior: "instant" });
+    if (focus) window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      document.querySelector<HTMLElement>("[data-planner-heading]")?.focus({ preventScroll: true });
     });
   }
   const pantryCheck = checkPantryItems.length
@@ -1058,7 +933,7 @@ export function SmartCartApp() {
     const recovery = generation.recovery;
     if (!recovery) return;
     const expectedUser = user?.id;
-    navigateToStage("plan");
+    navigateToStage("plan", { focus: false });
     setPlanning(current => current?.owner === planOwner ? { ...current, step: 5 } : current);
     window.requestAnimationFrame(() => {
       const heading = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Guided weekly planning"] h2'))
@@ -1137,7 +1012,7 @@ export function SmartCartApp() {
     if (didStartPlan) {
       navigateToStage("meals");
     } else {
-      setActiveMobileTab("plan");
+      navigateToStage("plan");
     }
   }
 
@@ -1639,10 +1514,10 @@ export function SmartCartApp() {
     setRejectedHistory({ owner: planOwner, entries: [] });
     clearStoredJson(rejectionStorageKey);
     setExpandedDetailCards(new Set());
-    mobileScrollPositions.current = {};
+
     setCloudSyncMessage("");
     setSaveStatus("idle");
-    setActiveMobileTab("plan");
+    navigateToStage("plan");
 
     clearStoredJson(
       planningKey,
@@ -2177,7 +2052,7 @@ export function SmartCartApp() {
     }
 
     setWaitlistEmail((current) => current || safeTrim(user?.email));
-    setActiveMobileTab("vault");
+    navigateToStage("vault");
     showToast("MealCaddie Plus is not taking payments yet. Join the waitlist for early access.", "info");
   }
 
@@ -2304,15 +2179,37 @@ export function SmartCartApp() {
       onEmailLogin={handleLogin}
       onContinueAsGuest={() => {
         setHasContinuedAsGuest(true);
-        setActiveMobileTab(weeklyMenu.length || savedDesserts.length ? "week" : "plan");
+        navigateToStage(weeklyMenu.length || savedDesserts.length ? "week" : "plan");
         window.scrollTo({ top: 0, behavior: "instant" });
       }}
     />;
   }
 
   return (
-      <main className="mealcaddie-surface min-h-screen flex flex-col items-center px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 md:pb-12 md:pt-8">
-        <PersonalizedWelcome />
+      <PlannerShell view={activeView} onNavigate={navigateToStage} onAccount={() => setIsAccountOpen(true)}
+        status={<>
+        <SmartCartGenerationProgress phase={generation.showProgress && isLoading ? generation.job?.status === "queued" ? "queued" : "building" : null} includeDessert={Boolean(generation.job?.input.includeDessert ?? formState.includeDessert)} includeBreakfast={Boolean(generation.job?.input.includeBreakfast ?? formState.includeBreakfast)} includeLunch={Boolean(generation.job?.input.includeLunch ?? formState.includeLunch)} onContinue={() => generation.setShowProgress(false)} />
+        {generation.recovery ? <div className="mb-4 w-full max-w-7xl rounded-2xl border border-pine/20 bg-white p-4">
+          <p role="status" className="text-sm text-ink/80">
+            {generation.statusCheck !== "confirmed"
+              ? "Checking the status of your blocked planning request."
+              : generation.recovery.status === "queued" || generation.recovery.status === "running"
+                ? "Current kitchen preferences block this request. Wait for it to finish before starting another plan."
+                : generation.recovery.status === "failed"
+                  ? "This planning request ended. Review your current kitchen preferences before generating again."
+                  : "A planning request was blocked. Review your current kitchen preferences before generating again."}
+          </p>
+          {activeView !== "today" ? <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-pine underline" onClick={() => void reviewGenerationRecovery()}>
+            Review current kitchen preferences
+          </button> : null}
+        </div> : null}
+        {(isLoading || generation.message) ? <div className="w-full max-w-7xl mb-4 rounded-2xl border border-pine/20 bg-white p-4" role="status" aria-live="polite">
+          <p className="text-sm text-ink/80">{generation.message || (generation.job?.status === "queued" ? "Your plan is saved and waiting to start. You can keep using MealCaddie." : "Your plan is being prepared. You can leave and return to your finished meal options.")}</p>
+          {isLoading && activeView !== "today" ? <button type="button" onClick={() => generation.setShowProgress(true)} className="mt-2 min-h-11 text-sm font-semibold text-pine underline">View planning progress</button> : null}
+        </div> : null}
+        {activeView === "today" || activeView === "week" ? <PersonalizedWelcome /> : null}
+        </>}
+        overlays={<>
         <SmartCartStoreMode
           open={isStoreMode} onClose={() => setIsStoreMode(false)}
           pantryCheck={pantryCheck}
@@ -2376,25 +2273,6 @@ export function SmartCartApp() {
             </div>
           </div>
         ) : null}
-        <SmartCartGenerationProgress phase={generation.showProgress && isLoading ? generation.job?.status === "queued" ? "queued" : "building" : null} includeDessert={Boolean(generation.job?.input.includeDessert ?? formState.includeDessert)} includeBreakfast={Boolean(generation.job?.input.includeBreakfast ?? formState.includeBreakfast)} includeLunch={Boolean(generation.job?.input.includeLunch ?? formState.includeLunch)} onContinue={() => generation.setShowProgress(false)} />
-        {generation.recovery ? <div className="mb-4 w-full max-w-7xl rounded-2xl border border-pine/20 bg-white p-4">
-          <p role="status" className="text-sm text-ink/80">
-            {generation.statusCheck !== "confirmed"
-              ? "Checking the status of your blocked planning request."
-              : generation.recovery.status === "queued" || generation.recovery.status === "running"
-                ? "Current kitchen preferences block this request. Wait for it to finish before starting another plan."
-                : generation.recovery.status === "failed"
-                  ? "This planning request ended. Review your current kitchen preferences before generating again."
-                  : "A planning request was blocked. Review your current kitchen preferences before generating again."}
-          </p>
-          <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-pine underline" onClick={() => void reviewGenerationRecovery()}>
-            Review current kitchen preferences
-          </button>
-        </div> : null}
-        {(isLoading || generation.message) ? <div className="w-full max-w-7xl mb-4 rounded-2xl border border-pine/20 bg-white p-4" role="status" aria-live="polite">
-          <p className="text-sm text-ink/80">{generation.message || (generation.job?.status === "queued" ? "Your plan is saved and waiting to start. You can keep using MealCaddie." : "Your plan is being prepared. You can leave and return to your finished meal options.")}</p>
-          {isLoading ? <button type="button" onClick={() => generation.setShowProgress(true)} className="mt-2 text-sm font-semibold text-pine underline">View planning progress</button> : null}
-        </div> : null}
         <SmartCartFeedback
           undoMessage={mealUndo?.storageKey === cookedStorageKey
             ? !mealUndo.sweetTreat && !hasRoomForMeal(weeklyMenu, mealUndo.meal) && !weeklyMenu.some((item) => item.day === mealUndo.meal.day && item.name === mealUndo.meal.name)
@@ -2439,45 +2317,55 @@ export function SmartCartApp() {
         onUpgrade={handleUpgradeToPlus} onLoginSubmit={handleLogin}
         onSignOut={() => { void supabase.auth.signOut(); }}
         betaEnabled={betaFeature?.betaEnabled} betaExpiresAt={betaFeature?.expiresAt} userPlan={membershipProfile?.plan ?? null} userEmail={safeTrim(user?.email)} />
-      <header className="sticky top-0 z-30 flex min-h-14 w-full max-w-7xl items-center justify-between border-b border-pine/15 bg-cream py-2 md:hidden">
-        <MealCaddieLogo subtitle={activeTabMeta.label} />
-        <button type="button" aria-haspopup="dialog" onClick={() => setIsAccountOpen(true)} className="flex min-h-11 items-center gap-2 rounded-full border border-pine/20 bg-sage/25 px-3 text-sm font-semibold text-pine">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" /></svg>Account
-        </button>
-      </header>
-      <div className="w-full max-w-7xl mx-auto flex flex-col gap-4 md:gap-8 font-body">
-        <div className="hidden md:block">
-            <SmartCartHeroHeader
-              authMessage={authMessage}
-              email={email}
-              isAuthLoading={isAuthLoading}
-              isProfileLoading={isProfileLoading}
-              onEmailChange={setEmail}
-              onGoogleLogin={handleGoogleLogin}
-              onSwitchGoogleAccount={handleSwitchGoogleAccount}
-              onUpgrade={handleUpgradeToPlus}
-              onLoginSubmit={handleLogin}
-              onSignOut={() => {
-                void supabase.auth.signOut();
-              }}
-              userPlan={membershipProfile?.plan ?? null}
-              userEmail={safeTrim(user?.email)}
-            />
-        </div>
-
-        <div className="grid gap-4 md:hidden">
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "plan" ? `block ${activeTabMeta.panelClass}` : "hidden"
-              }`}
-            >
-            <div className="md:hidden"><DietarySafetySummary compact diet={formState.diet} value={generatedPlan} /></div>
+      <SmartCartRecipeModal
+        diet={formState.diet}
+        userId={safeTrim(user?.id)}
+        onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => meal.day === activeRecipeMeal.day && meal.name === activeRecipeMeal.name) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
+        activeRecipe={activeRecipe}
+        activeRecipeMeal={activeRecipeMeal}
+        onClose={closeRecipeModal}
+        recipeError={recipeError}
+        recipeLoadingMeal={recipeLoadingMeal}
+      />
+        </>}>
+        <PlannerPanel view="today" active={activeView === "today"}>
+          <TodaySummary
+            onNavigate={navigateToStage}
+            meals={sortScheduledMeals([...weeklyMenu, ...savedDesserts]).flatMap(meal => {
+              const day = normalizeCookingDay(meal.scheduledDay);
+              return day ? [{ name: meal.name, day }] : [];
+            })}
+            hasSelectedMeals={weeklyMenu.length + savedDesserts.length > 0}
+            groceryCount={groceryCount}
+            pantryCheckCount={checkPantryItems.length}
+            collectedCount={collectedCount}
+            vaultCount={archivedMeals.length}
+            hasOptions={hasMealSurfaceContent}
+            isPlanning={isLoading}
+            onViewProgress={() => generation.setShowProgress(true)}
+            onReviewRecovery={generation.recovery ? () => void reviewGenerationRecovery() : undefined}
+          />
+        </PlannerPanel>
+        <PlannerPanel view="week" active={activeView === "week"}>{weekDashboard}</PlannerPanel>
+        <PlannerPanel view="pantry" active={activeView === "pantry"}>
+          <p className="mb-4 text-sm text-ink/75">Keep your on-hand ingredients current. An unknown amount still needs a quantity check for your week.</p>
+          <div className="rounded-2xl border border-pine/15 bg-[#fffefa] p-4 sm:p-6">
+            {activeView === "pantry" ? (
+              pantrySnapshot.owner === planOwner && pantrySnapshot.ready
+                ? <SmartCartPantryEditor entries={pantryEntries} options={pantryQuickSelectOptions} onChange={changePantryEntries} requirements={pantryRequirements} />
+                : <p role="status">Loading your pantry…</p>
+            ) : null}
+          </div>
+        </PlannerPanel>
+        <PlannerPanel view="plan" active={activeView === "plan"}>
+            <DietarySafetySummary compact diet={formState.diet} value={generatedPlan} />
             <SmartCartContextForm
               key={planOwner}
               step={ownedPlanning?.step ?? 0}
               canQuickReview={ownedPlanning?.returning}
               onStepChange={(step) => setPlanning(current => current?.owner === planOwner ? { ...current, step } : current)}
               adventureLevelOptions={adventureLevelOptions}
+              pantryEditorVisible={activeView === "plan"}
               pantryEntries={pantryEntries}
               onPantryEntriesChange={changePantryEntries}
               pantryRequirements={pantryRequirements}
@@ -2510,13 +2398,9 @@ export function SmartCartApp() {
               prepTimeOptions={prepTimeOptions}
               userPlan={userPlan}
             />
-          </section>
+          </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "meals" ? `block ${mobileTabs[1].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="meals" active={activeView === "meals"}>
             {generationFailureNotice}
             {generatedPlan ? (
               <>
@@ -2547,15 +2431,12 @@ export function SmartCartApp() {
                 <p className="mt-3 text-sm leading-7">
                   Build your plan first, then return here to choose your meals and Sweet Treats.
                 </p>
+                <button type="button" className="mt-2 min-h-11 font-semibold text-pine underline" onClick={() => navigateToStage("plan")}>Open Plan</button>
               </div>
             )}
-            </section>
+            </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "shop" ? `block ${mobileTabs[2].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="shop" active={activeView === "shop"}>
             {hasShoppingSurfaceContent ? (
               grocerySidebar
             ) : (
@@ -2564,15 +2445,12 @@ export function SmartCartApp() {
                 <p className="mt-3 text-sm leading-7">
                   Generate a menu first and MealCaddie will organize what you need to buy.
                 </p>
+                <button type="button" className="mt-2 min-h-11 font-semibold text-pine underline" onClick={() => navigateToStage("plan")}>Open Plan</button>
               </div>
             )}
-          </section>
+          </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "cook" ? `block ${mobileTabs[3].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="cook" active={activeView === "cook"}>
               <div className="mb-4 flex items-center justify-between gap-3">
                 <p className="text-sm text-ink/60">{cloudSyncMessage || "Keep this week ready across devices."}</p>
                 <button type="button" disabled={isSaving || cloudLoadingUser === user?.id || !user} onClick={() => void saveSessionToCloud()} className="min-h-11 shrink-0 rounded-full bg-pine px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
@@ -2591,13 +2469,9 @@ export function SmartCartApp() {
                 weeklyMenu={weeklyMenu}
                 onScheduleMeal={handleScheduleMeal} onManageSchedule={meal=>setMealToSchedule({meal,fromVault:false,editing:true})}
               />
-            </section>
+            </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "vault" ? `block ${mobileTabs[4].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="vault" active={activeView === "vault"}>
             <SmartCartLibrarySections
                 {...firstUseGuidance.propsFor("vault")}
               archivedMeals={archivedMeals}
@@ -2625,162 +2499,7 @@ export function SmartCartApp() {
               waitlistEmail={waitlistEmail}
               waitlistStatus={waitlistStatus}
             />
-          </section>
-        </div>
-
-        <div className={activeMobileTab === "week" ? "block py-4 md:hidden" : "hidden"}>{weekDashboard}</div>
-        <div className="hidden md:block">
-          <div id="desktop-week" className="mb-8 scroll-mt-8">{weekDashboard}</div>
-          <div id="desktop-plan" className="scroll-mt-8" />
-          <SmartCartContextForm
-              key={planOwner}
-              step={ownedPlanning?.step ?? 0}
-              canQuickReview={ownedPlanning?.returning}
-              onStepChange={(step) => setPlanning(current => current?.owner === planOwner ? { ...current, step } : current)}
-              adventureLevelOptions={adventureLevelOptions}
-              pantryEntries={pantryEntries}
-              onPantryEntriesChange={changePantryEntries}
-              pantryRequirements={pantryRequirements}
-              equipmentOptions={equipmentOptions}
-              featureError={validationError || requestError || generation.message}
-              formState={{...formState,diet:weeklyForm.diet}}
-              effectiveDiet={formState.diet}
-              settingsReady={!!household.snapshot&&!household.snapshot.malformed&&!household.error}
-              settingsNotice={household.error||(!household.snapshot?"Checking your current kitchen preferences…":ownedPlanning?.settingsNotice)}
-              onRetrySettings={()=>{void household.refresh();}}
-              isLoading={isLoading}
-              onBudgetChange={budget => setFormState(current => ({ ...current, budget }))}
-              onCuisinePreferenceChange={cuisinePreference => setFormState(current => ({ ...current, cuisinePreference }))}
-              onDietChange={diet => setFormState(current => ({ ...current, diet }))}
-              onHouseholdSizeChange={householdSize => setFormState(current => ({ ...current, householdSize }))}
-              onMealSourceModeChange={mealSourceMode => setFormState(current => ({ ...current, mealSourceMode }))}
-              onIncludeDessertChange={includeDessert => setFormState(current => ({ ...current, includeDessert }))}
-              onMustHaveIngredientChange={mustHaveIngredient => setFormState(current => ({ ...current, mustHaveIngredient }))}
-              onAvoidIngredientsChange={avoidIngredients => setFormState(current => ({ ...current, avoidIngredients }))}
-              onPrepTimeChange={prepTime => setFormState(current => ({ ...current, prepTime }))}
-              onToggleEquipment={equipment => setFormState(current => ({
-                ...current, availableEquipment: current.availableEquipment.includes(equipment)
-                  ? current.availableEquipment.filter(item => item !== equipment)
-                  : [...current.availableEquipment, equipment],
-              }))}
-              onToggleFeatureLevel={adventureLevel => setFormState(current => ({ ...current, adventureLevel }))}
-              onClearForm={handleClearForm}
-              onSubmit={handleSubmit}
-              pantryQuickSelectOptions={pantryQuickSelectOptions}
-              prepTimeOptions={prepTimeOptions}
-              userPlan={userPlan}
-            />
-          <section className="mt-10 pb-16">
-            {generationFailureNotice}
-            {generatedPlan ? (
-              <div id="desktop-meals" className="grid scroll-mt-8 grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                {generationHandoff}
-                <SmartCartMealSections
-                  cuisinePreference={formState.cuisinePreference}
-                  expandedDetailCards={expandedDetailCards}
-                  generatedPlan={generatedPlan}
-                  householdSize={Number(formState.householdSize) || 2}
-                  onArchiveMeal={handleArchiveMeal}
-                  onReplaceDessert={handleReplaceDessert}
-                  onReplaceMeal={handleReplaceMeal}
-                  onSaveToWeeklyMenu={handleSaveToWeeklyMenu}
-                  onToggleCardDetails={handleToggleCardDetails}
-                  onToggleDessertSave={handleToggleDessertSave}
-                  replacingDessertKey={replacingDessertKey}
-                  replacingMealKey={replacingMealKey}
-                  savedDessertKeys={savedDessertKeys}
-                  savedMealKeys={savedMealKeys}
-                  userPlan={userPlan}
-                  userId={safeTrim(user?.id)}
-                  weeklyMenu={weeklyMenu}
-                />
-                <div id="desktop-shop" className="scroll-mt-8 lg:col-span-4">
-                {grocerySidebar}
-                </div>
-              </div>
-            ) : (
-              <div id="desktop-meals" className="scroll-mt-8 rounded-[2rem] border border-dashed border-pine/20 bg-white/40 p-10 text-center text-ink/60">
-                <p className="font-display text-2xl text-ink">Your generated plan will appear here</p>
-                <p className="mt-3 text-sm leading-7">
-                  Select your preferences and pantry items above to get started.
-                </p>
-              </div>
-            )}
-            {!generatedPlan && hasShoppingSurfaceContent ? <div id="desktop-shop" className="mt-8 scroll-mt-8">{grocerySidebar}</div> : null}
-            <div id="desktop-cook" className="mt-8 scroll-mt-8">
-              <SmartCartCookSections
-                {...firstUseGuidance.propsFor("cook")}
-                expandedDetailCards={expandedDetailCards}
-                onArchiveMeal={handleArchiveMeal}
-                onGetRecipe={handleGetRecipe}
-                onRemoveFromWeeklyMenu={handleRemoveFromWeeklyMenu}
-                onToggleCardDetails={handleToggleCardDetails}
-                recipeLoadingMeal={recipeLoadingMeal}
-                savedDesserts={savedDesserts}
-                weeklyMenu={weeklyMenu}
-                onScheduleMeal={handleScheduleMeal} onManageSchedule={meal=>setMealToSchedule({meal,fromVault:false,editing:true})}
-              />
-            </div>
-            <div id="desktop-vault" className="scroll-mt-8" />
-            <SmartCartLibrarySections
-                {...firstUseGuidance.propsFor("vault")}
-              archivedMeals={archivedMeals}
-              cloudSyncMessage={cloudSyncMessage}
-              expandedDetailCards={expandedDetailCards}
-              formatCardEyebrow={formatCardEyebrow}
-              isSaving={isSaving || cloudLoadingUser === user?.id}
-              saveStatus={saveStatus}
-              isVaultOpen={isVaultOpen}
-              isVaultLoading={isVaultLoading}
-              vaultLoadError={vaultLoadError}
-              onRetryVault={loadArchivedMeals}
-              onGetRecipe={handleGetRecipe}
-              onPermanentDelete={handlePermanentDelete}
-              onRestoreMeal={handleRestoreMeal}
-              onSaveSession={saveSessionToCloud}
-              onToggleCardDetails={handleToggleCardDetails}
-              onToggleVaultOpen={() => setIsVaultOpen(!isVaultOpen)}
-              onWaitlistEmailChange={setWaitlistEmail}
-              onWaitlistSubmit={handleWaitlistSubmit}
-              recipeLoadingMeal={recipeLoadingMeal}
-              userPlan={userPlan}
-              userSignedIn={Boolean(user)}
-              vaultLimit={FREE_VAULT_LIMIT}
-              waitlistEmail={waitlistEmail}
-              waitlistStatus={waitlistStatus}
-            />
-          </section>
-        </div>
-      </div>
-
-      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-50 border-t border-pine/15 bg-cream pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_24px_rgba(23,75,60,0.08)] md:hidden">
-        <div className="mx-auto grid max-w-2xl grid-cols-6 px-1">
-          {[mobileTabs[5], ...mobileTabs.slice(0, 5)].map((tab) => {
-            const isActive = activeMobileTab === tab.id;
-            return <button
-              key={tab.id}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[0.7rem] font-semibold ${isActive ? "text-pine" : "text-ink/70"}`}
-              onClick={() => navigateToStage(tab.id)}
-              type="button"
-            >
-              <span className={`flex h-7 w-10 items-center justify-center rounded-full ${isActive ? "bg-pine text-white" : ""}`}><MobileTabIcon tab={tab.id} className="h-4 w-4" /></span>
-              <span>{tab.shortLabel}</span>
-            </button>;
-          })}
-        </div>
-      </nav>
-
-      <SmartCartRecipeModal
-        diet={formState.diet}
-        userId={safeTrim(user?.id)}
-        onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => meal.day === activeRecipeMeal.day && meal.name === activeRecipeMeal.name) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
-        activeRecipe={activeRecipe}
-        activeRecipeMeal={activeRecipeMeal}
-        onClose={closeRecipeModal}
-        recipeError={recipeError}
-        recipeLoadingMeal={recipeLoadingMeal}
-      />
-    </main>
+          </PlannerPanel>
+      </PlannerShell>
   );
 }
