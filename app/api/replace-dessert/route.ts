@@ -11,6 +11,7 @@ import { getRequestMembership } from "@/lib/server-membership";
 import { householdRequestCheck,assertHouseholdUnchanged,householdChangedResponse } from "@/lib/household-restrictions-server";
 import { equipmentViolations, ingredientViolations, pantryViolations } from "@/lib/ai-food-constraints";
 import { generateValidatedFood } from "@/lib/validated-food-generation";
+import { replacementSource } from "@/lib/replacement-provenance";
 
 export const maxDuration = 150;
 const requestSchema = z.object({
@@ -20,6 +21,7 @@ const requestSchema = z.object({
   mealSourceMode: z.enum(["pantry-and-store", "pantry-only"]).default("pantry-and-store"),
   avoidIngredients: z.string().max(2000).optional(), availableEquipment: z.array(z.string().max(100)).max(20).optional(),
   prepTime: z.string().max(100).optional(),
+  originalRecipe: z.unknown().optional(),
 });
 const responseSchema = z.object({
   title: z.string().min(1), description: z.string().min(1),
@@ -36,12 +38,17 @@ export async function POST(request: Request) {
   if (!input.success) return NextResponse.json({ error: "Provide a dessert title, positive budget, and valid preferences." }, { status: 400 });
   const membership = await getRequestMembership(request);
   if ("status" in membership) return NextResponse.json({ error: membership.error }, { status: membership.status });
-  const household = await householdRequestCheck(membership.userId,input.data);
+  const { originalRecipe, ...requested } = input.data;
+  const source = await replacementSource(request, membership.userId, originalRecipe, requested.rejectedDessertTitle, requested);
+  if ("status" in source) return NextResponse.json({ error: source.error, code: source.code }, { status: source.status });
+  const data = { ...requested, diet: source.diet, avoidIngredients: source.avoidIngredients,
+    availableEquipment: source.availableEquipment, householdSize: source.servings,
+    prepTime: source.maximumMinutes ? `${source.maximumMinutes} minutes` : requested.prepTime };
+  const household = await householdRequestCheck(membership.userId,data);
   if (household.response) return household.response;
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   if (!process.env.OPENAI_API_KEY) return NextResponse.json({ error: "Recipe service is unavailable." }, { status: 503 });
-  const safetyResponse=foodSafetyResponse(input.data,true);if(safetyResponse)return safetyResponse;
-  const data = input.data;
+  const safetyResponse=foodSafetyResponse(data,true);if(safetyResponse)return safetyResponse;
   const system = `You are a precise, creative dessert planner replacing one rejected dessert.
 Consider bakery-style blondies, brownies with justified swirls, fruit-streusel muffins, cookie bars, sweet breads, rolls, cobblers and chilled desserts. Match fillings and textures to the actual ingredients; never invent garnishes. Descriptions describe the finished dessert rather than cooking commands. Return exactly one practical dessert for the requested household, changing category or flavor when possible. Obey diet, excluded ingredients, available equipment, and prep-time preference. Do not suggest excluded ingredients, optional additions, or unavailable appliances.
 ${data.mealSourceMode === "pantry-only" ? "Only use exact ingredient names from the pantry list. Water is the only permitted addition. Do not substitute varieties or add store ingredients." : "Prefer pantry ingredients; reasonable store additions are allowed."}
@@ -61,7 +68,8 @@ Return only JSON: {"title":"string","description":"string","ingredients":[{"name
     });
     const candidateFailure=candidateOutputResponse(data,result);if(candidateFailure)return candidateFailure;
     const latestHousehold=await householdRequestCheck(membership.userId,data);if(latestHousehold.response)return latestHousehold.response;
-    return NextResponse.json({ ...result, dietarySafety: assessDiet(result, data.diet) });
+    const proof = source.issue({ name: result.title, description: result.description, servings: source.servings, ingredients: result.ingredients });
+    return NextResponse.json({ ...result, ...proof, servings: source.servings, dietaryRestrictions: data.diet, dietarySafety: assessDiet(result, data.diet) });
   } catch (error) {
     const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure; return NextResponse.json({ error: "We couldn't find a treat that meets your preferences. Please try again." }, { status: 502 }); }
 }

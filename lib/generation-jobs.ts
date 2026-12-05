@@ -42,6 +42,8 @@ export async function finishGenerationJob(job: StoredGenerationJob, status: "com
   if (error) throw new Error("We couldn't save the planning result.");
 }
 export function publicGenerationJob(job: StoredGenerationJob) {
+  const input = { ...job.input };
+  delete input.pantryInventory;
   return { id: job.id, status: job.status, created_at: job.created_at, updated_at: job.updated_at,
-    input: job.input, result: job.status === "completed" ? job.result : null, error: job.error };
+    input, result: job.status === "completed" ? job.result : null, error: job.error };
 }

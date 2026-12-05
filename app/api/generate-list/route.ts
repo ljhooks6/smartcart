@@ -10,6 +10,8 @@ import { publicGenerationJob, readGenerationJob, reserveGenerationJob } from "@/
 import { dispatchGenerationJob } from "@/lib/generation-dispatch";
 import { optionalMealPauseResponse } from "@/lib/meal-availability";
 import { householdRequestCheck } from "@/lib/household-restrictions-server";
+import { measuredPantry, pantryQuantityMessage } from "@/lib/pantry-plan-quantities";
+import { recipeSigningAvailable } from "@/lib/recipe-provenance";
 
 export const maxDuration = 30;
 export const dynamic = "force-dynamic";
@@ -38,6 +40,10 @@ export async function POST(request: Request) {
     if ("status" in identity) return reply({ error: identity.error }, identity.status);
     const household = await householdRequestCheck(identity.userId, input.data, true);
     if (household.response) return household.response;
+    if (input.data.mealSourceMode === "pantry-only") {
+      if (!measuredPantry(input.data).length) return reply({ code: "PANTRY_MEASUREMENT_REQUIRED", error: pantryQuantityMessage }, 422, identity.cookie);
+      if (!recipeSigningAvailable()) return reply({ code: "RECIPE_VERIFICATION_UNAVAILABLE", error: "Pantry Only verification is temporarily unavailable. Your pantry and saved plans are unchanged." }, 503, identity.cookie);
+    } else delete input.data.pantryInventory;
     const reservation = await reserveGenerationJob(identity, key.data, input.data);
     if (reservation.code) {
       if (reservation.code === "conflict") return reply({ error: "This request already belongs to different planning preferences." }, 409, identity.cookie);

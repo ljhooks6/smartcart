@@ -1,4 +1,5 @@
-import { ingredientKey, parseIngredient } from "./ingredient-quantity.ts";
+import { ingredientKey } from "./ingredient-quantity.ts";
+import { readIngredientIdentity } from "./ingredient-identity.ts";
 import { mealFamily } from "./meal-variety.ts";
 
 export type PantryAvailabilityInput = {
@@ -11,8 +12,7 @@ export type PantryAvailabilityInput = {
 // Reuse reviewed grocery equivalents. Keep fresh/dried, product varieties and
 // dietary formulations distinct. Composite or alternative names are unresolved.
 export function pantryMatchKey(name: string) {
-  const parsed = parseIngredient(name);
-  return parsed.length === 1 && !parsed[0].reviewRequired ? ingredientKey(parsed[0].name) : "";
+  return readIngredientIdentity(name)?.key ?? "";
 }
 
 export function availablePantryNames(input: PantryAvailabilityInput) {

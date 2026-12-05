@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {loader,withEnv} from './helpers/load-ts.mjs';
 
-const input={budget:60,householdSize:2,diet:'No preference',combinedPantryItems:'Rice, Scallions',mealSourceMode:'pantry-only',availableEquipment:['Stovetop'],prepTime:'Under 30 mins'};
-const dish=(name='Rice with green onion',ingredients=[{name:'Rice',amount:'1 cup',price:0},{name:'Green onion',amount:'1',price:0}])=>({day:'Day 1',name,description:'Tender rice with a crisp onion finish.',prep_time_minutes:20,ingredients});
+const input={budget:60,householdSize:2,diet:'No preference',combinedPantryItems:'Dry white rice, Scallions',mealSourceMode:'pantry-only',availableEquipment:['Stovetop'],prepTime:'Under 30 mins',
+ pantryInventory:[{name:'Dry white rice',quantity:7,unit:'cup',status:'owned'},{name:'Scallions',quantity:7,unit:'each',status:'owned'}]};
+const dish=(name='Rice with green onion',ingredients=[{name:'Dry white rice',amount:'1 cup',price:0},{name:'Green onion',amount:'1',price:0}])=>({day:'Day 1',name,description:'Tender rice with a crisp onion finish.',prep_time_minutes:20,ingredients});
 const answer=meals=>({meals,desserts:[],estimated_total_cost:0,budget_summary:'Pantry suggestions',upgrade_available:false});
 async function run(value,extra={},plan='free'){
  return withEnv({OPENAI_API_KEY:'mock-only'},async()=>{
@@ -26,21 +27,22 @@ test('moderate and well-stocked pantry responses retain counts for Free and Plus
   const r=await run(answer(meals),{availableEquipment:['Stovetop','Oven']},plan);
   assert.equal(r.status,200);assert.equal(r.body.meals.length,count);assert.equal(r.calls,1);
   assert.equal(r.body.estimated_total_cost,0);assert.equal(r.body.upgrade_available,false);
-  assert.match(r.body.planning_notice,/Check the required amounts/);
+  assert.match(r.body.planning_notice,/Recheck your pantry/);
   assert.equal(r.body.meals[0].ingredients[0].amount,'1 cup');
  }
 });
 test('renamed duplicate dishes are not used to fill seven dinners',async()=>{
  const r=await run(answer([dish('Scallion rice soup'),dish('Green onion rice soup')]));
  assert.equal(r.status,200);assert.equal(r.body.meals.length,1);
- assert.match(r.body.planning_notice,/Only 1 distinct/);
+ assert.match(r.body.planning_notice,/1 dinner option/);
 });
 test('absent ingredients, no feasible meals, schema and provider failures have distinct responses',async()=>{
  for(const [response,extra,status,code] of [
   [answer([dish('Milk rice',[{name:'Milk',amount:'1 cup',price:0}])]),{},422,'PANTRY_INGREDIENT_UNAVAILABLE'],
   [answer([]),{},422,'PANTRY_NO_FEASIBLE_MEALS'],
   [answer([dish()]),{combinedPantryItems:''},400,'PANTRY_INPUT_EMPTY'],
-  [answer([dish()]),{restock:['Rice','Scallions']},400,'PANTRY_INPUT_EMPTY'],
+  [answer([dish()]),{restock:['Dry white rice','Scallions']},400,'PANTRY_INPUT_EMPTY'],
+  [answer([dish()]),{pantryInventory:[]},422,'PANTRY_MEASUREMENT_REQUIRED'],
   [answer([dish('Rice',[])]),{},500,'GENERATION_RESPONSE_INVALID'],
   [new Error('mock failure'),{},500,'GENERATION_PROVIDER_FAILED'],
  ]){
@@ -75,13 +77,13 @@ test('validator recognizes scallions without equating garlic with powder',()=>{
 test('generated requirements keep unknown amounts unresolved and subtract measured inventory once',async()=>{
  const r=await run(answer([dish()]));
  const {deriveGroceryLists}=loader()('lib/grocery-list.ts');
- const base={weeklyMenu:r.body.meals,savedDesserts:[],fullyStocked:new Set(['Rice']),runningLow:new Set(),restock:new Set()};
- const unknown=deriveGroceryLists({...base,pantryEntries:[{name:'Rice',status:'stocked'},{name:'Scallions',status:'owned'}]});
+ const base={weeklyMenu:r.body.meals,savedDesserts:[],fullyStocked:new Set(['Dry white rice']),runningLow:new Set(),restock:new Set()};
+ const unknown=deriveGroceryLists({...base,pantryEntries:[{name:'Dry white rice',status:'stocked'},{name:'Scallions',status:'owned'}]});
  assert.equal(unknown.skippedGroceryList.length,0);
  assert.equal(unknown.checkPantryList.length,2);
  assert.ok(unknown.checkPantryList.every(row=>/Amount unknown/.test(row.pantry_note)));
- const partial=deriveGroceryLists({...base,pantryEntries:[{name:'Rice',quantity:0.5,unit:'cup',status:'low'},{name:'Scallions',quantity:1,unit:'each',status:'owned'}]});
- assert.equal(partial.derivedGroceryList.find(row=>row.item_key==='rice').shortage_amount,'0.5 cups');
+ const partial=deriveGroceryLists({...base,pantryEntries:[{name:'Dry white rice',quantity:0.5,unit:'cup',status:'low'},{name:'Scallions',quantity:1,unit:'each',status:'owned'}]});
+ assert.equal(partial.derivedGroceryList.find(row=>row.item_key==='dry white rice').shortage_amount,'0.5 cups');
  assert.equal(partial.skippedGroceryList.length,1);
 });
 
@@ -98,18 +100,22 @@ test('pantry prompts share the validator inventory and do not demand seven dinne
  const p=buildGenerateListPrompts({...input,fullyStocked:['Milk'],restock:['Milk'],runningLow:['Scallions'],selectedEquipment:'Stovetop',adventureGuidance:'',adventureLevel:'Mix it up',applyUpgrades:false,avoidancePromptBlock:'',cuisinePromptBlock:'',dietaryPromptBlock:'Vegetarian',existingMeals:'',mustHavePromptBlock:'',includeDessert:false});
  assert.match(p.systemPrompt,/Return 0 to 7/);assert.match(p.systemPrompt,/price: 0/);
  assert.doesNotMatch(p.systemPrompt,/Return exactly 7 dinner meals/);
- assert.match(p.userPrompt,/Pantry Items: Rice, Scallions/);
+ assert.match(p.userPrompt,/Pantry Items: Dry white rice, Scallions/);
+ assert.doesNotMatch(p.systemPrompt,/use "1 pinch"/);
  assert.doesNotMatch(p.userPrompt,/Fully Stocked Pantry Items: Milk/);
 });
 
 test('synthetic worker completes a short plan without changing existing plan quotas or ownership',async()=>{
  for(const plan of ['free','plus']){
-  const job={id:'11111111-1111-4111-8111-111111111111',user_id:'owner-'+plan,plan,attempts:1,input:{...input}};
+  const job={id:'11111111-1111-4111-8111-111111111111',user_id:'owner-'+plan,owner_key:'user:owner-'+plan,plan,attempts:1,input:{...input}};
   let calls=0,finished;
   class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify(answer([dish()]))}}]};}}};}
   const load=loader({'./household-restrictions-server':unrestrictedHousehold,openai:Provider,'./product-access':{productAccessForUser:async()=>({allowed:true}),productGateEnabled:()=>true},'./legal-agreements':{agreementsForUser:async()=>true},'./beta-feature-membership':{loadFeaturePlan:async id=>{assert.equal(id,job.user_id);return plan;}},'./generation-jobs':{claimGenerationJob:async()=>({job}),finishGenerationJob:async(...args)=>{finished=args;}},'./generation-meal-history':{recentGenerationMeals:async()=>({recentMeals:[]})},'./beta-plan-engagement':{recordPlanEngagement:async()=>{}},'./beta-pilot-ai':{pilotAIBudget:async()=>null}});
-  await withEnv({OPENAI_API_KEY:'mock-only'},()=>load('lib/generation-worker.ts').processGenerationJob(job.id));
+  await withEnv({OPENAI_API_KEY:'mock-only',MEALCADDIE_RECIPE_KEYS:'test:'+'a'.repeat(64)},()=>{
+   return load('lib/generation-worker.ts').processGenerationJob(job.id);
+  });
   assert.equal(finished[0].user_id,job.user_id);assert.equal(finished[1],'completed');assert.equal(finished[2].meals.length,1);assert.equal(calls,1);
+  assert.match(finished[2].meals[0].recipeProof,/^test\./);
   assert.equal(load('lib/generation-request.ts').generationLimits(plan).limit,plan==='plus'?20:5);
  }
 });

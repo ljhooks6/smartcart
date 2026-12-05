@@ -44,7 +44,10 @@ export function planConstraintIssues(plan: Plan, input: { budget: number; househ
   }
   if(input.mealSourceMode === "pantry-only") {
     const available = new Set(availablePantryNames(input).map(pantryMatchKey));
-    for(const dish of dishes) for(const i of dish.ingredients) if(!pantryIngredientAvailable(i.name, available)) issues.push(`Pantry-only ingredient unavailable: ${i.name}`);
+    for (const dish of dishes) {
+      if (dish.ingredients.every(i => pantryMatchKey(i.name) === "water")) issues.push("A Pantry Only dish needs an ingredient other than water.");
+      for(const i of dish.ingredients) if(pantryMatchKey(i.name) !== "water" && !pantryIngredientAvailable(i.name, available)) issues.push(`Pantry-only ingredient unavailable: ${i.name}`);
+    }
   }
   // Prices retain the existing estimated per-entry semantics; this is not a local cart quote.
   const total=dishes.reduce((sum,d)=>sum+d.ingredients.reduce((s,i)=>s+i.price,0),0);
