@@ -4,11 +4,11 @@ import { mergeDietaryEntries } from "../lib/dietary-safety";
 import { DietarySafetySummary } from "./dietary-safety-summary";
 import { useEffect, useRef, useState } from "react";
 import { SmartCartDialog } from "./smart-cart-dialog";
-import { getRecipeSourceKey } from "../lib/recipe-ingredients";
+import { getRecipeSourceKey, type RecipeSourceMetadata } from "../lib/recipe-ingredients";
 import { normalizeProgress, normalizeSavedRecipes, recipeStorageKey, rememberRecipe, toggleProgressIndex, type Recipe, type RecipeProgress } from "../lib/recipe-progress";
 import { loadStoredJson, saveStoredJson } from "../lib/smart-cart-persistence";
 
-type Meal = { name: string; dietaryRestrictions?: string; notes?: string; servings?: number; ingredients?: { name: string; amount: string }[] };
+type Meal = RecipeSourceMetadata & { name: string; dietaryRestrictions?: string; description?: string; notes?: string; servings?: number; ingredients?: { name: string; amount: string }[] };
 type Props = {
   diet: string;
   activeRecipe: Recipe | undefined; activeRecipeMeal: Meal | null; onClose: () => void;
@@ -16,7 +16,7 @@ type Props = {
 };
 
 function InteractiveRecipe({ recipe, meal, userId, onCooked }: { recipe: Recipe; meal: Meal; userId: string; onCooked?: () => void }) {
-  const source = getRecipeSourceKey(meal);
+  const source = recipe.instructionProof ? JSON.stringify([getRecipeSourceKey(meal), recipe.instructionProof]) : getRecipeSourceKey(meal);
   const storageKey = recipeStorageKey(userId);
   const [progress, setProgress] = useState<RecipeProgress>(() => normalizeProgress(normalizeSavedRecipes(loadStoredJson(storageKey)).find(item => item.source === source)?.progress, recipe));
   const [section, setSection] = useState<"ingredients" | "steps">("ingredients");
@@ -36,7 +36,8 @@ function InteractiveRecipe({ recipe, meal, userId, onCooked }: { recipe: Recipe;
   };
   return <div ref={contentRef}>
     <h3 className="font-display text-2xl text-ink">{meal.name}</h3>
-    <p className="mt-3 text-sm font-semibold text-pine">{recipe.prep_time_minutes} minutes{meal.servings ? ` · Serves ${meal.servings}` : ""}</p>
+    <p className="mt-3 text-sm font-semibold text-pine">{recipe.prep_time_minutes ? `${recipe.prep_time_minutes} minutes` : "Time not recorded"}{meal.servings ? ` · Serves ${meal.servings}` : ""}</p>
+    {!meal.recipeProof && <p className="mt-2 text-sm text-ink/70">This recipe has no verified generation record. Its saved ingredients and your current kitchen restrictions still apply.</p>}
     <div aria-label="Recipe sections" className="mt-5 grid grid-cols-2 gap-2 rounded-2xl bg-cream p-1">
       {(["ingredients", "steps"] as const).map(value => <button ref={value === "steps" ? stepsTabRef : undefined} key={value} type="button" aria-pressed={section === value} onClick={() => setSection(value)} className={`min-h-11 rounded-xl px-3 text-sm font-semibold ${section === value ? "bg-pine text-white" : "text-pine"}`}>{value === "ingredients" ? "Ingredients" : "Cooking steps"}</button>)}
     </div>

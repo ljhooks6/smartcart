@@ -1,3 +1,5 @@
+import { mealVersionKey, type RecipeSourceMetadata } from "./recipe-ingredients.ts";
+
 export const cookingDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 export type CookingDay = typeof cookingDays[number];
 
@@ -14,8 +16,8 @@ export function sortScheduledMeals<T extends { scheduledDay?: string }>(meals: T
   return [...meals].sort((a, b) => rank(a) - rank(b));
 }
 
-export type ScheduledMeal={day:string;name:string;scheduledDay?:string;dbId?:number|string;user_id?:string};
-export function scheduleIdentity(meal:ScheduledMeal){return JSON.stringify([meal.user_id??"",meal.day,meal.name]);}
+export type ScheduledMeal=RecipeSourceMetadata&{day:string;name:string;scheduledDay?:string;dbId?:number|string;user_id?:string};
+export function scheduleIdentity(meal:ScheduledMeal){return JSON.stringify([meal.user_id??"",mealVersionKey(meal)]);}
 export function isDinnerSchedule(meal:ScheduledMeal){return !/^(breakfast|lunch|sweet treat)/i.test(meal.day);}
 export function dinnerDayOccupancy(meals:ScheduledMeal[],excluding?:ScheduledMeal){return cookingDays.map(day=>({day,meals:meals.filter(m=>isDinnerSchedule(m)&&m.scheduledDay===day&&(!excluding||scheduleIdentity(m)!==scheduleIdentity(excluding)))}));}
 export function assignCookingDay<T extends ScheduledMeal>(meals:T[],meal:T,day:CookingDay|undefined,mode:"move"|"swap"="move"):{ok:true;meals:T[]}|{ok:false;message:string}{
@@ -43,3 +45,4 @@ export function replaceScheduledRecipe<T extends ScheduledMeal>(current:T,replac
  if(current.user_id!==replacement.user_id||current.day!==replacement.day)return current;
  return {...replacement,scheduledDay:current.scheduledDay};
 }
+

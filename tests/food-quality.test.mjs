@@ -11,16 +11,16 @@ function fixture({plan='free',invalid=false,outage=false,responses=[]}={}) {
  class OpenAI { chat={completions:{create:async options=>{calls.push(structuredClone(options)); const content=responses[Math.min(calls.length-1,responses.length-1)]; if(!content) throw Error('mock provider stop');return {choices:[{message:{content:JSON.stringify(content)}}]};}}}; }
  const admin={auth: { admin:{getUserById:async id=>({data:{user:{id,user_metadata:{}}},error:null})}, getUser:async()=>{if(outage)throw Error('outage');return {data:{user:invalid?null:{id:'verified-owner'}},error:invalid?{status:401}:null};}},from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan},error:null})})})})};
  function load(file) {
-  if(cache.has(file))return cache.get(file);const module={exports:{}};
+  if(cache.has(file))return cache.get(file);const compiled={exports:{}};
   const code=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
   const resolve=name=>name==='openai'?OpenAI:name==='next/server'?{NextResponse:{json:(body,init)=>Response.json(body,init)}}:name.endsWith('supabase-admin')?{getSupabaseAdminClient:()=>admin}:name.startsWith('@/')||name.startsWith('.')?load((name.startsWith('@/')?path.join(root,name.slice(2)):path.resolve(path.dirname(file),name))+(name.endsWith('.ts')?'':'.ts')):require(name);
-  new Function('require','module','exports',code)(resolve,module,module.exports);cache.set(file,module.exports);return module.exports;
+  new Function('require','module','exports',code)(resolve,compiled,compiled.exports);cache.set(file,compiled.exports);return compiled.exports;
  }
  return {calls,load,post:async(endpoint,input,token)=>load(path.join(root,'app/api',endpoint,'route.ts')).POST(new Request('http://test.local',{method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(input)}))};
 }
 const meal={diet:'No preference',mealTitle:'Chicken dinner',ingredients:[{name:'Chicken breast',amount:'1 lb'}],availableEquipment:['Stovetop']};
 const recipe={title:'Chicken dinner',prep_time_minutes:20,ingredients:['1 lb Chicken breast'],steps:['Cut chicken breast.','Cook in a skillet.','Check the center with a thermometer for 165°F.']};
-const dessertInput={rejectedDessertTitle:'Cookies',budget:10,diet:'Vegan',combinedPantryItems:'Bananas, Rolled oats',mealSourceMode:'pantry-only',availableEquipment:['Microwave']};
+const dessertInput={rejectedDessertTitle:'Cookies',budget:10,diet:'Vegan',combinedPantryItems:'Bananas, Rolled oats',mealSourceMode:'pantry-and-store',availableEquipment:['Microwave']};
 const dessert={title:'Banana oat pudding',description:'Microwave a banana and oats until hot.',ingredients:[{name:'Bananas',amount:'2',price:1},{name:'Rolled oats',amount:'1/2 cup',price:0.5}]};
 test('recipes select only verified server membership, ignore body quality claims, and use supported settings',async()=>{
  for(const [token,plan,model] of [[undefined,'plus','gpt-6-luna'],['valid','free','gpt-6-luna'],['valid','plus','gpt-6.1-sol']]){
@@ -49,7 +49,10 @@ test('zero pantry prices are corrected for ordinary planning, treats use Luna fo
  assert.equal(r.status,200);assert.equal(f.calls.length,2);assert.equal(f.calls[0].model,'gpt-6-luna');assert.match(f.calls[0].messages[0].content,/NOT additional shopping cost/);assert.deepEqual((await r.json()).ingredients,dessert.ingredients);
 });
 test('pantry additions, forbidden equipment and budget overspend cannot be returned',async()=>{
- for(const bad of [{...dessert,ingredients:[{name:'Chia seeds',amount:'1 cup',price:1}]},{...dessert,description:'Bake in an oven.'},{...dessert,ingredients:[{name:'Bananas',amount:'2',price:11}]}]){
+ const pantry=fixture({responses:[{...dessert,ingredients:[{name:'Chia seeds',amount:'1 cup',price:1}]}]});
+ const blocked=await pantry.post('replace-dessert',{...dessertInput,mealSourceMode:'pantry-only'});
+ assert.equal(blocked.status,422);assert.equal((await blocked.json()).code,'PANTRY_REPLACEMENT_REQUIRES_PLAN');assert.equal(pantry.calls.length,0);
+ for(const bad of [{...dessert,description:'Bake in an oven.'},{...dessert,ingredients:[{name:'Bananas',amount:'2',price:11}]}]){
   const f=fixture({responses:[bad]});const r=await f.post('replace-dessert',dessertInput);assert.equal(r.status,502);assert.equal(f.calls.length,2);
  }
 });

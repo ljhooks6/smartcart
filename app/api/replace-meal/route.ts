@@ -24,6 +24,8 @@ import {
 } from "@/lib/meal-request-normalization";
 import { buildReplaceMealPrompts } from "@/lib/meal-prompt-builders";
 import { buildMealVarietyGuidance, mealTitles } from "@/lib/meal-variety";
+import { replacementSource } from "@/lib/replacement-provenance";
+import { replacementIngredientItems } from "@/lib/recipe-ingredients";
 
 type ReplaceMealRequest = {
   budget: number;
@@ -42,6 +44,7 @@ type ReplaceMealRequest = {
   recentRejectedMeals?: string[];
   availableEquipment?: string[];
   mealSourceMode?: "pantry-only" | "pantry-and-store";
+  originalRecipe?: unknown;
 };
 
 const replaceMealResponseSchema = z.object({
@@ -213,35 +216,33 @@ export async function POST(request: Request) {
 
   const {
     budget,
-    diet,
-    householdSize,
+    diet: requestedDiet,
+    householdSize: requestedServings,
     combinedPantryItems,
     rejectedMealTitle,
     mealSourceMode,
     mealType,
-    prepTime,
+    prepTime: requestedTime,
     adventureLevel,
     cuisinePreference: requestedCuisinePreference,
     mustHaveIngredient,
-    avoidIngredients,
+    avoidIngredients: requestedAvoid,
     existingMeals,
     currentMealsContext,
     recentRejectedMeals,
-    availableEquipment,
+    availableEquipment: requestedEquipment,
+    originalRecipe,
   } = (body as Partial<ReplaceMealRequest>) ?? {};
-
-  const selectedEquipment =
-    Array.isArray(availableEquipment) && availableEquipment.length > 0
-      ? availableEquipment.join(", ")
-      : "Oven, Stovetop, Microwave";
-  const selectedEquipmentSet = buildEquipmentSet(availableEquipment);
 
   if (
     typeof budget !== "number" ||
-    typeof diet !== "string" ||
-    typeof householdSize !== "number" ||
+    typeof requestedDiet !== "string" ||
+    !Number.isInteger(requestedServings) || requestedServings! < 1 || requestedServings! > 50 ||
     typeof combinedPantryItems !== "string" ||
-    typeof rejectedMealTitle !== "string"
+    typeof rejectedMealTitle !== "string" ||
+    requestedEquipment !== undefined && (!Array.isArray(requestedEquipment) || requestedEquipment.some(item => typeof item !== "string")) ||
+    requestedAvoid !== undefined && typeof requestedAvoid !== "string" ||
+    requestedTime !== undefined && typeof requestedTime !== "string"
   ) {
     return NextResponse.json(
       {
@@ -261,6 +262,15 @@ export async function POST(request: Request) {
 
   const membership = await getRequestMembership(request);
   if ("status" in membership) return NextResponse.json({ error: membership.error }, { status: membership.status });
+  const source = await replacementSource(request, membership.userId, originalRecipe, rejectedMealTitle, {
+    diet: requestedDiet, householdSize: requestedServings, prepTime: requestedTime,
+    avoidIngredients: requestedAvoid, availableEquipment: requestedEquipment, mealSourceMode,
+  });
+  if ("status" in source) return NextResponse.json({ error: source.error, code: source.code }, { status: source.status });
+  const { diet, avoidIngredients, availableEquipment, servings: householdSize, maximumMinutes } = source;
+  const prepTime = maximumMinutes ? `${maximumMinutes} minutes` : requestedTime;
+  const selectedEquipment = availableEquipment ? availableEquipment.join(", ") : "Oven, Stovetop, Microwave";
+  const selectedEquipmentSet = buildEquipmentSet(availableEquipment);
   const household = await householdRequestCheck(membership.userId,{diet,avoidIngredients});
   if (household.response) return household.response;
   const householdOwner=membership.userId;
@@ -430,7 +440,11 @@ export async function POST(request: Request) {
     const latestHousehold = await householdRequestCheck(membership.userId,{diet,avoidIngredients});
     if (latestHousehold.response) return latestHousehold.response;
     if (dietarySafety.conflicts.length) return NextResponse.json({ error: "Known allergy conflict detected. Choose Replace again to generate another meal.", dietarySafety }, { status: 422 });
-    return NextResponse.json({ ...parsed, dietarySafety });
+    if (maximumMinutes && parsed.prepTime > maximumMinutes) {
+      return NextResponse.json({ error: "The replacement exceeded the meal's time limit. Your original meal was kept." }, { status: 422 });
+    }
+    const proof = source.issue({ name: parsed.title, description: parsed.description, servings: householdSize, ingredients: replacementIngredientItems(parsed.ingredients) });
+    return NextResponse.json({ ...parsed, ...proof, servings: householdSize, dietaryRestrictions: diet, dietarySafety });
   } catch (error) {
     const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure;
     if (error instanceof z.ZodError) {

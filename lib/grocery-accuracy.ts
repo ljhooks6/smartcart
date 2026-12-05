@@ -1,4 +1,6 @@
-import { ingredientKey, parseIngredient, parseQuantity, combineQuantities, formatQuantity, convertQuantity, isPackageUnit, type Quantity } from "./ingredient-quantity.ts";
+import { ingredientKey, parseIngredient, parseQuantity, combineQuantities, formatQuantity, isPackageUnit, type Quantity } from "./ingredient-quantity.ts";
+import { readIngredientIdentity } from "./ingredient-identity.ts";
+import { StockLedger } from "./stock-allocation.ts";
 import type { PantryDecision } from "./shopping-progress.ts";
 import { normalizePantry, type PantryEntry } from "./pantry.ts";
 import { getGroceryDepartment, inferIngredientUsage } from "./grocery-department.ts";
@@ -13,6 +15,7 @@ type MealPlanItem = {
     ingredients?: IngredientItem[];
     name?: string;
     notes?: string;
+    recipeMode?: string;
 };
 export type GroceryListItem = {
     category: string;
@@ -43,7 +46,7 @@ export type GroceryIngredientSource = IngredientItem & {
     mealName: string;
     mealNotes: string;
 };
-export const getIngredientKey = ingredientKey;
+export const getIngredientKey = (name: string) => readIngredientIdentity(name)?.key ?? ingredientKey(name);
 export function aggregateIngredientItems(ingredients: GroceryIngredientSource[]): GroceryListItem[] {
     const groups = new Map<string, {
         name: string;
@@ -102,7 +105,11 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
 }) {
     const entries = normalizePantry([...pantryItems, ...[...fullyStocked].map(name => ({ name, status: "stocked" })), ...[...runningLow].map(name => ({ name, status: "low" })), ...[...restock].map(name => ({ name, status: "restock" })), ...pantryEntries]);
     const pantry = new Map(entries.map(e => [getIngredientKey(e.name), e]));
-    const all = aggregateIngredientItems([...weeklyMenu, ...savedDesserts].flatMap(m => (m.ingredients ?? []).map(i => ({ ...i, mealName: m.name || "Selected meal", mealNotes: m.notes || "" }))));
+    const ledger = new StockLedger([...pantryEntries, ...entries.filter(entry =>
+        !pantryEntries.some(original => getIngredientKey(original.name) === getIngredientKey(entry.name)))]);
+    const all = aggregateIngredientItems([...weeklyMenu, ...savedDesserts].flatMap(m => (m.ingredients ?? [])
+        .filter(i => m.recipeMode !== "pantry-only" || getIngredientKey(i.name) !== "water")
+        .map(i => ({ ...i, mealName: m.name || "Selected meal", mealNotes: m.notes || "" }))));
     const derivedGroceryList: GroceryListItem[] = [], skippedGroceryList: GroceryListItem[] = [], checkPantryList: GroceryListItem[] = [];
     for (const item of all) {
         const entry = pantry.get(item.item_key), forced = restoredItems.includes(item.item_key), quantities = item.requirements ?? [];
@@ -110,40 +117,37 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
         item.pantry_decision_key = decisionKey;
         const storedDecision = pantryDecisions[item.item_key];
         const decision = storedDecision?.requirement === decisionKey ? storedDecision.answer : undefined;
-        const remaining = quantities.map(q => ({ ...q }));
+        let remaining = quantities.map(q => ({ ...q }));
         const qualitative = item.needed_amount !== quantities.map(formatQuantity).join(" + ");
         let note = "", covered = false;
         let question: GroceryListItem["pantry_question"] = item.review_required ? "incompatible" : undefined;
         const restockRequested = entry?.status === "restock";
 
-        if (entry && !forced && !item.review_required) {
-            if (decision === "enough" || (!decision && entry.confirmedFor === item.requirement_key)) {
+        if (!forced && !item.review_required) {
+            if (decision === "enough" || (!decision && entry?.confirmedFor === item.requirement_key)) {
                 covered = true;
                 note = "You confirmed enough for these selected recipes.";
-            } else if (entry.quantity === undefined) {
+            } else if (entry && entry.quantity === undefined) {
                 question = entry.status === "low" ? "low" : "unknown";
                 note = "Amount unknown. Stock labels do not measure inventory.";
             } else {
-                const index = remaining.findIndex(q => convertQuantity({ value: entry.quantity!, unit: entry.unit ?? "" }, q.unit) !== null);
-                if (index >= 0 || entry.quantity === 0) {
-                    if (index >= 0) {
-                        const q = remaining[index];
-                        const available = convertQuantity({ value: entry.quantity, unit: entry.unit ?? "" }, q.unit)!;
-                        remaining[index] = { ...q, value: Math.max(0, Number((q.value - available).toFixed(6))) };
-                    }
+                const allocation = remaining.map(q => ledger.allocate(item.name, q));
+                remaining = remaining.map((q, index) => ({ ...q, value: allocation[index].remaining }));
+                const needsConfirmation = allocation.some(result => result.state === "unknown" || result.state === "incompatible");
+                if (entry && entry.quantity !== undefined && !restockRequested && !needsConfirmation) {
                     note = `Pantry: ${formatQuantity({ value: entry.quantity, unit: entry.unit ?? "" })} available.`;
-                    covered = !qualitative && remaining.every(q => q.value <= .000001);
-                    if (entry.quantity > 0 && (qualitative || remaining.some((q, i) => i !== index && q.value > 0))) question = "incompatible";
-                } else {
+                    covered = !qualitative && remaining.every(q => q.value === 0);
+                    if (entry.quantity > 0 && qualitative) question = "incompatible";
+                } else if (needsConfirmation && (entry || allocation.some(result => result.reason === "form"))) {
                     question = "incompatible";
-                    note = "Pantry quantity cannot be compared with recipe units. Check the package or measurement.";
+                    note = "Pantry stock cannot be compared with this requirement. Check the preparation form, package or measurement.";
                 }
             }
         }
 
         const needsReview = question && !forced && decision !== "buy" && !restockRequested && !covered;
         const shortage = [
-            ...remaining.filter(q => q.value > .000001).map(formatQuantity),
+            ...remaining.filter(q => q.value > 0).map(formatQuantity),
             ...(qualitative ? item.needed_amount?.split(" + ").filter(amount => !parseQuantity(amount)) ?? [] : []),
         ].join(" + ");
         const result = {

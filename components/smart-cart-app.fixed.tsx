@@ -38,7 +38,7 @@ import { SmartCartGrocerySidebar } from "./smart-cart-grocery-sidebar";
 import { SmartCartAccountDialog } from "./smart-cart-account-dialog";
 import { SmartCartScheduleDialog } from "./smart-cart-schedule-dialog";
 import { bindNewMealOwner, mealsForOwner, assignCookingDay, normalizeCookingDay, setCookingDay, replaceScheduledRecipe, sortScheduledMeals, type CookingDay } from "../lib/meal-schedule";
-import { replacementIngredientItems } from "../lib/recipe-ingredients";
+import { getRecipeSourceKey, mealVersionKey, recipeSourceFields, replacementIngredientItems, type RecipeSourceMetadata } from "../lib/recipe-ingredients";
 import { SmartCartWelcome } from "./smart-cart-welcome";
 import { SmartCartLibrarySections } from "./smart-cart-library-sections";
 import { SmartCartMealSections } from "./smart-cart-meal-sections";
@@ -76,7 +76,7 @@ type IngredientItem = {
   skipped?: boolean;
 };
 
-type MealPlanItem = {
+type MealPlanItem = RecipeSourceMetadata & {
   dbId?: number | string;
   user_id: string;
   day: string;
@@ -105,26 +105,32 @@ type GenerateListResponse = {
   estimated_total_cost: number;
   budget_summary: string;
   upgrade_available: boolean;
-  desserts: Array<{
+  desserts: Array<RecipeSourceMetadata & {
     title: string;
     description: string;
     ingredients: IngredientItem[];
     imageUrl?: string;
+    servings?: number;
+    dietaryRestrictions?: string;
   }>;
 };
 
-type ReplaceMealResponse = {
+type ReplaceMealResponse = RecipeSourceMetadata & {
   title: string;
   description: string;
   prepTime: number;
   ingredients: string[];
+  servings?: number;
+  dietaryRestrictions?: string;
 };
 
-type ReplaceDessertResponse = {
+type ReplaceDessertResponse = RecipeSourceMetadata & {
   title: string;
   description: string;
   ingredients: IngredientItem[];
   imageUrl?: string;
+  servings?: number;
+  dietaryRestrictions?: string;
 };
 
 type ToastTone = "success" | "error" | "info";
@@ -365,6 +371,7 @@ export function SmartCartApp() {
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [replacingMealKey, setReplacingMealKey] = useState<string | null>(null);
   const [replacingDessertKey, setReplacingDessertKey] = useState<string | null>(null);
+  const replacementInFlight = useRef(new Set<string>());
   const [rejectedHistory, setRejectedHistory] = useState<{ owner: string; entries: RejectedMealEntry[] }>({ owner: "", entries: [] });
   const [expandedDetailCards, setExpandedDetailCards] = useState<Set<string>>(
     new Set(),
@@ -770,10 +777,11 @@ export function SmartCartApp() {
     diet: formState.diet,
     avoidIngredients: formState.avoidIngredients,
     availableEquipment: formState.availableEquipment,
+    pantryEntries,
   });
 
   const savedMealKeys = useMemo(
-    () => new Set(weeklyMenu.map((meal) => `${meal.day}::${meal.name}`)),
+    () => new Set(weeklyMenu.map((meal) => mealVersionKey(meal))),
     [weeklyMenu],
   );
   const savedDessertKeys = useMemo(
@@ -993,6 +1001,7 @@ export function SmartCartApp() {
           cuisinePreference: isPlusMember ? safeTrim(formState.cuisinePreference) : "",
           householdSize,
           mealSourceMode: formState.mealSourceMode,
+          pantryInventory: formState.mealSourceMode === "pantry-only" ? pantryPayload : undefined,
           combinedPantryItems: combinedPantryItems.join(", "),
           fullyStocked: Array.from(fullyStocked),
           runningLow: Array.from(runningLow),
@@ -1032,6 +1041,11 @@ export function SmartCartApp() {
     }
 
     const dessertKey = `${dessert.title}-${index}`;
+    const source = recipeSourceFields({ ...dessert, name: dessert.title });
+    const originalOwner = planOwner;
+    const claim = JSON.stringify([originalOwner, "dessert", index, source.recipeProof ?? source]);
+    if (replacementInFlight.current.has(claim)) return;
+    replacementInFlight.current.add(claim);
     setReplacingDessertKey(dessertKey);
     setRequestError(null);
 
@@ -1041,6 +1055,7 @@ export function SmartCartApp() {
         headers: await getMealRequestHeaders(user?.id),
         body: JSON.stringify({
           rejectedDessertTitle: dessert.title,
+          originalRecipe: { ...source, originalDietaryRestrictions: dessert.dietaryRestrictions },
           avoidIngredients: safeTrim(formState.avoidIngredients),
           availableEquipment: formState.availableEquipment,
           prepTime: formState.prepTime,
@@ -1058,13 +1073,14 @@ export function SmartCartApp() {
         error?: string;
       };
 
+      if(currentPlanOwner.current !== originalOwner) return;
       if (!response.ok) {
         setRequestError(`Error ${response.status}: ${data.error || "Request failed."}`);
         return;
       }
 
       setGeneratedPlan((current) => {
-        if (!current) {
+        if (!current || current.desserts[index] !== dessert) {
           return current;
         }
 
@@ -1077,6 +1093,10 @@ export function SmartCartApp() {
                   description: data.description,
                   ingredients: data.ingredients,
                   imageUrl: data.imageUrl,
+                  servings: data.servings,
+                  dietaryRestrictions: data.dietaryRestrictions,
+                  recipeMode: data.recipeMode,
+                  recipeProof: data.recipeProof,
                 }
               : currentDessert,
           ),
@@ -1088,14 +1108,17 @@ export function SmartCartApp() {
 
       setSavedDesserts((current) =>
         current.map((savedDessert) =>
-          savedDessert.name === dessert.title
+          getRecipeSourceKey(savedDessert) === getRecipeSourceKey({ ...dessert, name: dessert.title, notes: savedDessert.notes, servings: dessert.servings ?? savedDessert.servings })
             ? {
                 ...savedDessert,
                 day: `Sweet Treat ${index + 1}`,
                 name: data.title,
                 notes: "",
                 description: data.description,
-                dietaryRestrictions: formState.diet,
+                dietaryRestrictions: data.dietaryRestrictions ?? formState.diet,
+                servings: data.servings ?? savedDessert.servings,
+                recipeMode: data.recipeMode,
+                recipeProof: data.recipeProof,
                 ingredients: data.ingredients,
                 imageUrl: data.imageUrl,
               }
@@ -1108,10 +1131,13 @@ export function SmartCartApp() {
           user_id: safeTrim(user?.id),
           day: `Sweet Treat ${index + 1}`,
           name: data.title,
-          servings: Number(formState.householdSize) || 2,
+          servings: data.servings ?? (Number(formState.householdSize) || 2),
           notes: data.description,
           ingredients: data.ingredients,
           imageUrl: data.imageUrl,
+          recipeMode: data.recipeMode,
+          recipeProof: data.recipeProof,
+          dietaryRestrictions: data.dietaryRestrictions,
         });
       }
     } catch (error) {
@@ -1119,7 +1145,8 @@ export function SmartCartApp() {
         error instanceof Error ? error.message : "Failed to replace dessert.",
       );
     } finally {
-      setReplacingDessertKey(null);
+      replacementInFlight.current.delete(claim);
+      setReplacingDessertKey(current => current === dessertKey ? null : current);
     }
   }
 
@@ -1127,17 +1154,17 @@ export function SmartCartApp() {
     const bound=bindNewMealOwner(meal,safeTrim(user?.id));
     if(!bound)return;
     meal=bound;
-    const mealKey = `${meal.day}::${meal.name}`;
+    const mealKey = mealVersionKey(meal);
     const sweetTreat = isSweetTreatMeal(meal);
     const currentLineup = sweetTreat ? savedDesserts : weeklyMenu;
-    if (currentLineup.some((item) => `${item.day}::${item.name}` === mealKey)) return;
+    if (currentLineup.some((item) => mealVersionKey(item) === mealKey)) return;
     if (!sweetTreat && !hasRoomForMeal(weeklyMenu, meal)) {
       showToast(`This Week has five ${mealKindLabel(getMealKind(meal)).toLowerCase()} meals. Cook one before adding another.`, "info");
       return;
     }
 
     const addMeal = (current: MealPlanItem[]) =>
-      current.some((item) => `${item.day}::${item.name}` === mealKey)
+      current.some((item) => mealVersionKey(item) === mealKey)
         ? current
         : [...current, meal];
     if (sweetTreat) setSavedDesserts(addMeal);
@@ -1147,7 +1174,7 @@ export function SmartCartApp() {
       if (!current) return current;
       const nextPlan = {
         ...current,
-        meals: sweetTreat ? current.meals : current.meals.filter((item) => `${item.day}::${item.name}` !== mealKey),
+        meals: sweetTreat ? current.meals : current.meals.filter((item) => mealVersionKey(item) !== mealKey),
         desserts: sweetTreat ? current.desserts.filter((item) => item.title !== meal.name) : current.desserts,
       };
       persistGeneratedPlan(nextPlan);
@@ -1171,15 +1198,15 @@ export function SmartCartApp() {
   }
 
   function performRemoveFromWeeklyMenu(meal: MealPlanItem) {
-    const mealKey = `${meal.day}::${meal.name}`;
+    const mealKey = mealVersionKey(meal);
     const sweetTreat = isSweetTreatMeal(meal);
     const lineup = sweetTreat ? savedDesserts : weeklyMenu;
-    const position = lineup.findIndex((item) => `${item.day}::${item.name}` === mealKey);
+    const position = lineup.findIndex((item) => mealVersionKey(item) === mealKey);
     if (position < 0) return;
     const entry = { name: meal.name, cookedAt: new Date().toISOString() };
     setMealUndo({ meal: lineup[position], position, sweetTreat, entry, storageKey: cookedStorageKey });
     setCookedHistory((current) => ({ key: cookedStorageKey, entries: [...(current.key === cookedStorageKey ? current.entries : []), entry] }));
-    const removeMeal = (current: MealPlanItem[]) => current.filter((item) => `${item.day}::${item.name}` !== mealKey);
+    const removeMeal = (current: MealPlanItem[]) => current.filter((item) => mealVersionKey(item) !== mealKey);
     if (sweetTreat) setSavedDesserts(removeMeal);
     else setWeeklyMenu(removeMeal);
     setToastMessage(null);
@@ -1231,7 +1258,7 @@ export function SmartCartApp() {
       const mealMatcher = (candidate: MealPlanItem) =>
         meal.dbId
           ? candidate.dbId === meal.dbId
-          : candidate.name === meal.name;
+          : mealVersionKey(candidate) === mealVersionKey(meal);
 
       if (!isPlusMember && archivedMeals.length >= FREE_VAULT_LIMIT) {
         showToast(
@@ -1338,7 +1365,7 @@ export function SmartCartApp() {
     const mealMatcher = (candidate: MealPlanItem) =>
       meal.dbId
         ? candidate.dbId === meal.dbId
-        : candidate.name === meal.name;
+        : mealVersionKey(candidate) === mealVersionKey(meal);
 
     // Adding a favorite to this week keeps its reusable cloud Vault copy.
 
@@ -1375,7 +1402,7 @@ export function SmartCartApp() {
     const mealMatcher = (candidate: MealPlanItem) =>
       meal.dbId
         ? candidate.dbId === meal.dbId
-        : candidate.name === meal.name;
+        : mealVersionKey(candidate) === mealVersionKey(meal);
 
     const isVaultMeal = archivedMeals.some((archivedMeal) => mealMatcher(archivedMeal));
 
@@ -1449,12 +1476,14 @@ export function SmartCartApp() {
       user_id: safeTrim(user?.id),
       day: `Sweet Treat ${index + 1}`,
       name: dessert.title,
-      servings: Number(formState.householdSize) || 2,
+      servings: dessert.servings ?? (Number(formState.householdSize) || 2),
       notes: "",
       description: dessert.description,
-      dietaryRestrictions: formState.diet,
+      dietaryRestrictions: dessert.dietaryRestrictions ?? formState.diet,
       ingredients: dessert.ingredients,
       imageUrl: dessert.imageUrl,
+      recipeMode: dessert.recipeMode,
+      recipeProof: dessert.recipeProof,
     };
 
     if (!isAlreadySaved) {
@@ -1788,6 +1817,8 @@ export function SmartCartApp() {
       notes: resolvedNotes,
       description: record && "description" in record && typeof record.description === "string" ? record.description : undefined,
       dietaryRestrictions: record && "dietaryRestrictions" in record && typeof record.dietaryRestrictions === "string" ? record.dietaryRestrictions : undefined,
+      recipeMode: record?.recipeMode === "pantry-only" || record?.recipeMode === "pantry-and-store" ? record.recipeMode : undefined,
+      recipeProof: record && typeof record.recipeProof === "string" ? record.recipeProof : undefined,
       scheduledDay: normalizeCookingDay(record && "scheduledDay" in record ? record.scheduledDay : undefined),
       ingredients: hydratedIngredients,
       instructions: (rawInstructions || []).filter(
@@ -2067,7 +2098,7 @@ export function SmartCartApp() {
       return;
     }
 
-    const mealKey = `${meal.day}::${meal.name}`;
+    const mealKey = mealVersionKey(meal);
     const budget = Number(formState.budget);
     const householdSize = Number(formState.householdSize);
     const currentMealsContext = Array.from(
@@ -2078,6 +2109,9 @@ export function SmartCartApp() {
       ),
     ).join(", ");
 
+    const claim = JSON.stringify([planOwner, "dinner", mealKey]);
+    if (replacementInFlight.current.has(claim)) return;
+    replacementInFlight.current.add(claim);
     setReplacingMealKey(mealKey);
     setRequestError(null);
     // Record the user's rejection even if the replacement provider fails. Scope
@@ -2098,6 +2132,7 @@ export function SmartCartApp() {
             householdSize,
             combinedPantryItems: combinedPantryItems.join(", "),
             rejectedMealTitle: meal.name,
+            originalRecipe: { ...recipeSourceFields(meal), originalDietaryRestrictions: meal.dietaryRestrictions },
             mealSourceMode: formState.mealSourceMode,
             mealType: getMealKind(meal),
             prepTime: formState.prepTime,
@@ -2126,9 +2161,11 @@ export function SmartCartApp() {
         user_id: safeTrim(meal.user_id) || safeTrim(user?.id),
         day: meal.day,
         name: data.title,
-        servings: meal.servings,
+        servings: data.servings ?? meal.servings,
         description: data.description,
-        dietaryRestrictions: formState.diet,
+        dietaryRestrictions: data.dietaryRestrictions ?? formState.diet,
+        recipeMode: data.recipeMode,
+        recipeProof: data.recipeProof,
         notes: `Approx. prep time: ${data.prepTime} minutes.`,
         ingredients: replacementIngredientItems(data.ingredients),
       };
@@ -2139,7 +2176,7 @@ export function SmartCartApp() {
         }
 
         const nextMeals = [...current.meals];
-        if (currentPlanOwner.current !== planOwner) return current;
+        if (currentPlanOwner.current !== planOwner || nextMeals[index] !== meal) return current;
         nextMeals[index] = replacementMeal;
 
         const nextPlan = {
@@ -2153,7 +2190,7 @@ export function SmartCartApp() {
 
       setWeeklyMenu((current) =>
         current.map((savedMeal) =>
-          `${savedMeal.day}::${savedMeal.name}` === mealKey
+          mealVersionKey(savedMeal) === mealKey
             ? replaceScheduledRecipe(savedMeal,replacementMeal)
             : savedMeal,
         ),
@@ -2161,16 +2198,17 @@ export function SmartCartApp() {
 
       if (
         activeRecipeMeal &&
-        `${activeRecipeMeal.day}::${activeRecipeMeal.name}` === mealKey
+        mealVersionKey(activeRecipeMeal) === mealKey
       ) {
-        setActiveRecipeMeal(current=>current&&`${current.day}::${current.name}`===mealKey?replaceScheduledRecipe(current,replacementMeal):current);
+        setActiveRecipeMeal(current=>current&&mealVersionKey(current)===mealKey?replaceScheduledRecipe(current,replacementMeal):current);
       }
     } catch (error) {
       setRequestError(
         error instanceof Error ? error.message : "Failed to replace meal.",
       );
     } finally {
-      setReplacingMealKey(null);
+      replacementInFlight.current.delete(claim);
+      setReplacingMealKey(current => current === mealKey ? null : current);
     }
   }
 

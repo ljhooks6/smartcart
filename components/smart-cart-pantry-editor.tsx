@@ -3,6 +3,7 @@
 import { useId, useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { normalizePantry, addPantryEntry, type PantryEntry } from "../lib/pantry";
 import { ingredientKey, parseQuantity, isPackageUnit } from "../lib/ingredient-quantity";
+import { measuredFormChoices, readIngredientIdentity } from "../lib/ingredient-identity";
 import { PANTRY_PAGE_SIZE, matchesPantryAmount, pantryAmountLabel, pantryFormLabel, pantryGroups, pantryPickerMatches, type PantryAmountFilter } from "../lib/pantry-picker";
 import type { GroceryListItem } from "../lib/grocery-list";
 import { KitchenFilter } from "./planner/kitchen-experience";
@@ -25,6 +26,8 @@ function PantryDetails({ entry, need, onChange, onRemove, onDone }: {
   const [error, setError] = useState("");
   const id = useId();
   const quantityRef = useRef<HTMLInputElement>(null);
+  const [formChoice, setFormChoice] = useState("");
+  const formChoices = measuredFormChoices(entry.name);
   useEffect(() => { quantityRef.current?.focus(); }, []);
   useEffect(() => { setAmount(entry.quantity?.toString() ?? ""); }, [entry.quantity]);
   const units = ["each", "g", "kg", "oz", "lb", "tsp", "tbsp", "cup", "ml", "l", "clove", "bottle", "can", "jar", "pack", "bag", "box"];
@@ -46,6 +49,18 @@ function PantryDetails({ entry, need, onChange, onRemove, onDone }: {
       if (commitAmount()) onDone();
     }
   }}>
+    {formChoices.length > 0 && <div className="mb-3">
+      <label className="block text-sm">Preparation form
+        <select className={control} value={formChoice} onChange={event => setFormChoice(event.target.value)}>
+          <option value="">Choose the form you have</option>
+          {formChoices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
+        </select>
+      </label>
+      <p className="mt-1 text-xs">Confirming the form clears the old amount. Measure the ingredient in its confirmed form.</p>
+      <button className={button} type="button" disabled={!formChoice} onClick={() => {
+        if (formChoices.includes(formChoice)) onChange({ name: formChoice, status: entry.status });
+      }}>Confirm preparation form</button>
+    </div>}
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label htmlFor={`${id}-quantity`} className="min-w-0 text-sm">Quantity (optional)
         <input ref={quantityRef} id={`${id}-quantity`} className={control} inputMode="decimal" value={amount} placeholder="Unknown"
@@ -177,9 +192,24 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
     return <InventoryRow key={key} entry={entry} expanded={expanded === key} searching={searching} need={requirements.find(need => need.item_key === key)}
       onOpen={() => setExpanded(key)} onClose={() => setExpanded(null)}
       onChange={value => {
+        const nextKey = ingredientKey(value.name);
+        if (nextKey !== key && entries.some(item => item !== entry && readIngredientIdentity(item.name)?.key === readIngredientIdentity(value.name)?.key)) {
+          setMessage(`${value.name} is already in your pantry. Edit that entry first. The original was kept.`);
+          return;
+        }
         if (!matchesPantryAmount(amountFilter, value)) setAmountFilter("all");
-        onChange(normalizePantry(entries.map(item => ingredientKey(item.name) === key ? value : item)));
-        setMessage(`${value.name} updated for this week.`);
+        const next = normalizePantry(entries.map(item => ingredientKey(item.name) === key ? value : item));
+        onChange(next);
+        if (nextKey !== key) {
+          const group = pantryGroups(next, options).find(group => group.entries.some(item => ingredientKey(item.name) === nextKey));
+          if (group) {
+            setOpenCategories(current => ({ ...current, [group.name]: true }));
+            setLimits(current => ({ ...current, [group.name]: Math.max(current[group.name] ?? PANTRY_PAGE_SIZE, group.entries.findIndex(item => ingredientKey(item.name) === nextKey) + 1) }));
+          }
+          setQuery("");
+          setExpanded(nextKey);
+        }
+        setMessage(nextKey === key ? `${value.name} updated for this week.` : `${value.name} confirmed. Enter its measured amount.`);
       }}
       onRemove={() => remove(entry, key)} />;
   }

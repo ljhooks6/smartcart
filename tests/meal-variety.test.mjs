@@ -105,7 +105,7 @@ test('rejection history survives refresh in an owner-specific store but expires 
 const makeAnswer = first => ({
   meals: [first, 'Turkey cutlets with potatoes', 'Beef chili', 'Pork chops with cabbage', 'Salmon with peas', 'Tofu noodle salad', 'Bean patties with slaw'].map((name, i) => ({
     day: 'Day ' + (i + 1), name, description: 'A savory, comforting dinner with a crisp vegetable finish.',
-    ingredients: [{ name: ['Eggs', 'Turkey', 'Beef', 'Pork', 'Salmon', 'Tofu', 'Beans'][i], amount: '1 serving', price: 1 }],
+    ingredients: [{ name: ['Eggs', 'Turkey', 'Beef', 'Pork', 'Salmon', 'Tofu', 'Cooked beans'][i], amount: '1 each', price: 1 }],
   })), breakfasts: [], lunches: [], desserts: [], estimated_total_cost: 7, budget_summary: 'Within budget.', upgrade_available: false,
 });
 
@@ -142,7 +142,9 @@ test('a provider ignoring variety does not cause an automatic paid retry or disc
   const response = await generate(input, 'free', undefined, context);
   assert.equal(response.status, 200); assert.equal(calls, 1);
   assert.ok((await response.json()).varietyReview.recentFamilyRepeats.includes('fried rice'));
-  const constrained = await generate({ ...input, mealSourceMode: 'pantry-only', combinedPantryItems: 'Eggs, Turkey, Beef, Pork, Salmon, Tofu, Beans' }, 'free', undefined, context);
+  const names=['Eggs','Turkey','Beef','Pork','Salmon','Tofu','Cooked beans'];
+  const constrained = await generate({ ...input, mealSourceMode: 'pantry-only', combinedPantryItems: names.join(', '),
+    pantryInventory:names.map(name=>({name,quantity:1,unit:'each',status:'owned'})) }, 'free', undefined, context);
   assert.equal(constrained.status, 200); assert.equal(calls, 2);
 });
 
