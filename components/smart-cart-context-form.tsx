@@ -310,7 +310,7 @@ export function SmartCartContextForm({
           <dt>Sweet treats</dt><dd>{formState.includeDessert ? "Include when budget permits" : "Not this week"}</dd>
         </dl>
         <p className="text-sm">Choose meals after generation. MealCaddie will combine their ingredients and ask about uncertain pantry amounts before you shop.</p>
-        {formState.mealSourceMode === "pantry-only" ? <p className="text-sm font-semibold">Pantry-only suggestions still need a quantity check before cooking.</p> : null}
+        {formState.mealSourceMode === "pantry-only" ? <p className="text-sm font-semibold">Pantry Only uses measured amounts and supported cooking methods. Check dry, cooked or canned/drained forms in Pantry. You may get fewer than seven dinners, and Sweet Treats depend on the remaining stock.</p> : null}
         <p className="text-sm">Allergy-dependent generation is restricted. <Link href="/legal/safety" className="underline">Read the dietary safety notice</Link>.</p>
         <fieldset className="min-w-0 space-y-4 rounded-2xl border border-pine/20 bg-white p-4" aria-describedby={`${id}-final-help ${id}-allergies`}>
           <legend className="px-1 font-display text-xl text-pine">Any final requests for your week?</legend>

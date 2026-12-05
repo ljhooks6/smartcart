@@ -27,6 +27,7 @@ export type GenerationInput = z.infer<typeof generationRequestSchema>;
 
 export type GenerationJob = {
   id: string; status: "queued" | "running" | "completed" | "failed";
+  requestKey?: string;
   created_at: string; updated_at: string; input: GenerationInput;
   result: unknown | null; error: string | null;
 };

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { getSupabaseAdminClient } from "./supabase-admin";
 import { generationLimits, type GenerationInput, type GenerationJob } from "./generation-request";
 
-export type StoredGenerationJob = GenerationJob & { owner_key: string; user_id: string | null; plan: "guest" | "free" | "plus"; attempts: number; lease_until: string | null; usage: unknown[] };
+export type StoredGenerationJob = GenerationJob & { owner_key: string; user_id: string | null; request_key?: string; plan: "guest" | "free" | "plus"; attempts: number; lease_until: string | null; usage: unknown[] };
 export type JobReservation = { job?: StoredGenerationJob; code?: string; reused?: boolean; remaining?: number; resetAt?: string; retryAfter?: number; limit?: number };
 
 export async function reserveGenerationJob(identity: { owner: string; quota: string; userId: string | null; plan: "guest" | "free" | "plus" }, requestKey: string, input: GenerationInput) {
@@ -44,6 +44,6 @@ export async function finishGenerationJob(job: StoredGenerationJob, status: "com
 export function publicGenerationJob(job: StoredGenerationJob) {
   const input = { ...job.input };
   delete input.pantryInventory;
-  return { id: job.id, status: job.status, created_at: job.created_at, updated_at: job.updated_at,
+  return { id: job.id, requestKey: job.request_key, status: job.status, created_at: job.created_at, updated_at: job.updated_at,
     input, result: job.status === "completed" ? job.result : null, error: job.error };
 }

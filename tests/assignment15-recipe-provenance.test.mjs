@@ -109,7 +109,7 @@ test("cache binds content, current household revision and source independently o
   assert.equal(f.calls(),1);
 }));
 
-test("limited Pantry Only Cook rechecks stock and produces only reviewed structured stew steps",()=>withEnv(env,async()=>{
+test("Pantry Only Cook rechecks stock and renders deterministic stew steps without a provider",()=>withEnv({...env,OPENAI_API_KEY:undefined},async()=>{
   const f=fixture();
   const ingredients=[["Cooked chickpeas","1 cup",1,"cup"],["Tomatoes","2 each",2,"each"],["Onions","1 each",1,"each"],["Carrots","1 each",1,"each"],["Garlic","2 clove",2,"clove"],["Olive oil","1 tbsp",1,"tbsp"],["Salt","0.5 tsp",0.5,"tsp"],["Black pepper","0.25 tsp",0.25,"tsp"],["Water","1.5 cup",1.5,"cup"]];
   const stew={...meal,ingredients:ingredients.map(([name,amount])=>({name,amount}))};
@@ -119,14 +119,14 @@ test("limited Pantry Only Cook rechecks stock and produces only reviewed structu
   const result=await f.request(stew,{recipeProof:proof,pantryInventory});
   assert.equal(result.status,200);
   const cooked=await result.json();
-  assert.equal(cooked.steps.length,7);
-  assert.equal(cooked.prep_time_minutes,45);
+  assert.equal(cooked.steps.length,6);
+  assert.equal(cooked.prep_time_minutes,44);
   assert.equal(cooked.ingredients[0],"1 cup Cooked chickpeas");
-  assert.match(cooked.steps[5],/food thermometer/);
-  assert.equal(f.calls(),1);
+  assert.match(cooked.steps[4],/food thermometer/);
+  assert.equal(f.calls(),0);
   const unsupported=f.proofs.issueRecipeProof(owner,meal,{...ordinary,mode:"pantry-only"});
   assert.equal((await (await f.request(meal,{recipeProof:unsupported})).json()).code,"COOK_METHOD_UNAVAILABLE");
-  assert.equal(f.calls(),1);
+  assert.equal(f.calls(),0);
 }));
 
 test("parallel ordinary replacements issue separate versions and cannot rewrite an original proof",()=>withEnv(env,async()=>{

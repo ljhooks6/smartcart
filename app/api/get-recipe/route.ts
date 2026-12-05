@@ -16,8 +16,8 @@ import { effectiveHouseholdDiet } from "@/lib/household-continuity";
 import { generationIdentity } from "@/lib/generation-identity";
 import { pantryInventoryInput } from "@/lib/generation-request";
 import { fitPantryPlan } from "@/lib/pantry-plan-quantities";
-import { pantryActionSchema, pantryCookingScopeProblems, pantryCookingStages, pantryRecipeProblems, renderPantryActions } from "@/lib/pantry-cooking-contract";
-import { issueInstructionProof, maxRecipeProofSize, recipeCacheDigest, resolveRecipeProof, verifyInstructionProof } from "@/lib/recipe-provenance";
+import { cookCapability, legacyPantryCookMethod } from "@/lib/cook-capability";
+import { issueInstructionProof, maxRecipeProofSize, recipeCacheDigest, resolveRecipeProof, verifyInstructionProof, type CachedInstructions } from "@/lib/recipe-provenance";
 
 export const maxDuration = 150;
 
@@ -45,6 +45,10 @@ const recipeRequestSchema = z.object({
     title: z.string().max(1000), prep_time_minutes: z.number().int().min(0),
     ingredients: z.array(z.string().max(2000)).min(1).max(200),
     steps: z.array(z.string().max(12000)).min(1).max(100),
+    guided: z.object({
+      method:z.string().max(100), prepMinutes:z.number().int().min(0).max(240), cookMinutes:z.number().int().min(0).max(240),
+      stageTitles:z.array(z.string().max(100)).min(1).max(100),
+    }).optional(),
   }).optional(),
 });
 
@@ -53,10 +57,6 @@ const recipeResponseSchema = z.object({
   prep_time_minutes: z.number().int().positive(),
   ingredients: z.array(z.string().min(1)).min(1),
   steps: z.array(z.string().min(1)).min(3),
-});
-
-const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY, maxRetries: 0, timeout: 60000,
 });
 
 export async function POST(request: Request) {
@@ -112,25 +112,26 @@ export async function POST(request: Request) {
   const household = await householdRequestCheck(membership.userId, {diet:requestedDiet,avoidIngredients});
   if (household.response) return household.response;
   const diet = effectiveHouseholdDiet(requestedDiet, household.snapshot!);
-  const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   const safetyResponse = foodSafetyResponse({diet,avoidIngredients},true);if(safetyResponse)return safetyResponse;
   const preferences = { diet, avoidIngredients, availableEquipment };
   if (ingredients && ingredientViolations(ingredients.map(i => i.name), preferences).length) return NextResponse.json({ error: "This saved meal conflicts with your current dietary preferences. Replace the meal or update your preferences first." }, { status: 422 });
   const ingredientLines = ingredients ? formatRecipeIngredients(ingredients) : undefined;
   const pantryOnly = source?.mode === "pantry-only";
   const maximum = source?.maximumMinutes ?? 240;
-  if (pantryOnly) {
-    const problems = /\bstew\b/i.test(mealTitle)
-      ? pantryCookingScopeProblems(ingredients ?? [], servings ?? 0, maximum, availableEquipment ?? [])
-      : ["The currently supported method covers a measured stovetop vegetable and cooked-legume stew."];
-    if (problems.length) return NextResponse.json({ code: "COOK_METHOD_UNAVAILABLE", error: "Cooking instructions are not available for this Pantry Only meal. " + problems[0] + " The saved meal and amounts stay available." }, { status: 422 });
+  const capability = pantryOnly ? cookCapability({method:source.cookMethod ?? legacyPantryCookMethod(mealTitle),
+    ingredients:ingredients ?? [],servings:servings ?? 0,equipment:availableEquipment ?? [],maximumMinutes:maximum}) : null;
+  if (capability) {
+    if (!capability.ready) return NextResponse.json({
+      code: "COOK_METHOD_UNAVAILABLE", reason: capability.code,
+      error: "Cooking instructions are not available for this Pantry Only meal. " + capability.detail + " Your saved meal and amounts are still available.",
+    }, {status:422});
     const stock = fitPantryPlan([{ingredients: ingredients ?? []}], [], {
       pantryInventory: data.pantryInventory,
       combinedPantryItems: data.pantryInventory?.map(item => item.name).join(", "),
     });
     if (!stock.meals.length) return NextResponse.json({ code: "COOK_STOCK_UNCONFIRMED", error: "Check and measure the listed ingredients in Pantry before opening cooking instructions for this meal." }, { status: 422 });
   }
-  const cacheContext = [diet, avoidIngredients, availableEquipment, household.snapshot!.revision];
+  const cacheContext = [diet, avoidIngredients, availableEquipment, household.snapshot!.revision, ...(capability?.ready && source?.cookMethod ? [capability.methodId] : [])];
   if (data.verifyHouseholdOnly) {
     if (source && (!data.cachedRecipe || !data.instructionProof || !verifyInstructionProof(owner, recipeCacheDigest(data.recipeProof!, cacheContext, data.cachedRecipe), data.instructionProof))) {
       return NextResponse.json({ code: "RECIPE_CACHE_UNVERIFIED", error: "These device instructions no longer match the verified meal and current kitchen settings. Reopen to request fresh instructions." }, { status: 409 });
@@ -145,7 +146,7 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({verified:true},{headers:{"Cache-Control":"private, no-store"}});
   }
-  const complete = async (recipe: z.infer<typeof recipeResponseSchema>) => {
+  const complete = async (recipe: CachedInstructions) => {
     const candidateFailure = candidateOutputResponse({diet,avoidIngredients},recipe);
     if(candidateFailure)return candidateFailure;
     await assertHouseholdUnchanged(membership.userId,{diet,avoidIngredients},household.snapshot!.revision);
@@ -153,6 +154,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ dietarySafety: assessDiet([...recipe.ingredients, ...recipe.steps], diet), ...recipe, instructionProof }, {headers:{"Cache-Control":"private, no-store"}});
   };
 
+  if (capability?.ready && ingredientLines) {
+    try {
+      return await complete({title:mealTitle, prep_time_minutes:capability.totalMinutes, ingredients:ingredientLines,
+        steps:capability.steps.map(stage=>stage.instruction),
+        guided:{method:capability.label,prepMinutes:capability.prepMinutes,cookMinutes:capability.cookMinutes,stageTitles:capability.steps.map(stage=>stage.title)},
+      });
+    } catch (error) {
+      const householdFailure=householdChangedResponse(error);
+      return householdFailure ?? NextResponse.json({error:"Unable to check your current kitchen settings. Your saved meal is unchanged."},{status:503});
+    }
+  }
+  const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json(
       { error: "OPENAI_API_KEY is missing." },
@@ -195,17 +208,7 @@ Planned ingredients: ${ingredientLines ? JSON.stringify(ingredientLines) : "No s
 `;
 
   try {
-    if (pantryOnly && ingredients && servings && ingredientLines) {
-      const parsed = await generateValidatedFood(openai, {
-        beforeRequest: () => assertHouseholdUnchanged(membership.userId, {diet,avoidIngredients}, household.snapshot!.revision),
-        model: membership.plan === "plus" ? "gpt-6.1-sol" : "gpt-6-luna",
-        system: "Return JSON only with prep_time_minutes and actions. Each action must have action (literal code), ingredientIds (exact supplied indices) and minutes (integer in the supplied range). Follow the supplied stage order. Include five minutes to reach a simmer in total elapsed time. Do not add steps, ingredients, substitutions or prose.",
-        user: JSON.stringify({ stages: pantryCookingStages(ingredients), maximum }),
-        parse: value => pantryActionSchema.parse(value),
-        validate: value => pantryRecipeProblems(value, ingredients, maximum, availableEquipment ?? []),
-      });
-      return await complete({ title: mealTitle, prep_time_minutes: parsed.prep_time_minutes, ingredients: ingredientLines, steps: renderPantryActions(parsed, ingredients, servings) });
-    }
+    const openai = new OpenAI({apiKey:process.env.OPENAI_API_KEY,maxRetries:0,timeout:60000});
     const parsed = await generateValidatedFood(openai, {
       beforeRequest:()=>assertHouseholdUnchanged(membership.userId,{diet,avoidIngredients},household.snapshot!.revision),
       model: membership.plan === "plus" ? "gpt-6.1-sol" : "gpt-6-luna",
