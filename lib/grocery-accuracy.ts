@@ -41,10 +41,12 @@ export type GroceryListItem = {
     restock_requested?: boolean;
     pantry_decision_key?: string;
     pantry_answer?: PantryDecision["answer"];
+    pantry_only_requirement?: boolean;
 };
 export type GroceryIngredientSource = IngredientItem & {
     mealName: string;
     mealNotes: string;
+    pantryOnly?: boolean;
 };
 export const getIngredientKey = (name: string) => readIngredientIdentity(name)?.key ?? ingredientKey(name);
 export function aggregateIngredientItems(ingredients: GroceryIngredientSource[]): GroceryListItem[] {
@@ -56,13 +58,15 @@ export function aggregateIngredientItems(ingredients: GroceryIngredientSource[])
         usage: Map<string, string>;
         prep: Set<string>;
         review: boolean;
+        pantryOnly: boolean;
     }>();
     for (const ingredient of ingredients)
         for (const parsed of parseIngredient(ingredient.name, ingredient.amount)) {
             const key = getIngredientKey(parsed.name);
             if (!key)
                 continue;
-            const g = groups.get(key) ?? { name: parsed.name, known: [], unknown: [], meals: new Set<string>(), usage: new Map<string, string>(), prep: new Set<string>(), review: false };
+            const g = groups.get(key) ?? { name: parsed.name, known: [], unknown: [], meals: new Set<string>(), usage: new Map<string, string>(), prep: new Set<string>(), review: false, pantryOnly: true };
+            g.pantryOnly &&= ingredient.pantryOnly === true;
             const quantity = parseQuantity(parsed.amount);
             if (quantity)
                 g.known.push(quantity);
@@ -83,6 +87,7 @@ export function aggregateIngredientItems(ingredients: GroceryIngredientSource[])
         return { item_key: key, name: g.name, category: getGroceryDepartment(g.name), requirements: quantities, needed_amount: needed, shortage_amount: needed,
             estimated_price: 0, price_status: "unavailable" as const, buy_amount: undefined, flexibility_note: g.review ? "Ingredient composition needs review" : quantities.some(q => isPackageUnit(q.unit)) ? "Confirm package size" : "Estimate unavailable; confirm product/package size",
             meal_names, usage_notes: [...g.usage].map(([meal, usage]) => ({ meal, usage })).sort((a, b) => a.meal.localeCompare(b.meal)), preparation_notes: [...g.prep], review_required: g.review,
+            ...(g.pantryOnly ? {pantry_only_requirement: true} : {}),
             requirement_key: JSON.stringify([key, quantities, unknown, meal_names]) };
     }).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -109,7 +114,7 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
         !pantryEntries.some(original => getIngredientKey(original.name) === getIngredientKey(entry.name)))]);
     const all = aggregateIngredientItems([...weeklyMenu, ...savedDesserts].flatMap(m => (m.ingredients ?? [])
         .filter(i => m.recipeMode !== "pantry-only" || getIngredientKey(i.name) !== "water")
-        .map(i => ({ ...i, mealName: m.name || "Selected meal", mealNotes: m.notes || "" }))));
+        .map(i => ({ ...i, mealName: m.name || "Selected meal", mealNotes: m.notes || "", pantryOnly:m.recipeMode==="pantry-only" }))));
     const derivedGroceryList: GroceryListItem[] = [], skippedGroceryList: GroceryListItem[] = [], checkPantryList: GroceryListItem[] = [];
     for (const item of all) {
         const entry = pantry.get(item.item_key), forced = restoredItems.includes(item.item_key), quantities = item.requirements ?? [];
@@ -121,10 +126,11 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
         const qualitative = item.needed_amount !== quantities.map(formatQuantity).join(" + ");
         let note = "", covered = false;
         let question: GroceryListItem["pantry_question"] = item.review_required ? "incompatible" : undefined;
-        const restockRequested = entry?.status === "restock";
+        const pantryOnly = item.pantry_only_requirement === true;
+        const restockRequested = !pantryOnly && entry?.status === "restock";
 
-        if (!forced && !item.review_required) {
-            if (decision === "enough" || (!decision && entry?.confirmedFor === item.requirement_key)) {
+        if ((!forced || pantryOnly) && !item.review_required) {
+            if (!pantryOnly && (decision === "enough" || (!decision && entry?.confirmedFor === item.requirement_key))) {
                 covered = true;
                 note = "You confirmed enough for these selected recipes.";
             } else if (entry && entry.quantity === undefined) {
@@ -145,7 +151,11 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
             }
         }
 
-        const needsReview = question && !forced && decision !== "buy" && !restockRequested && !covered;
+        if (pantryOnly && !covered) {
+            question ??= entry?.quantity !== undefined ? "low" : "unknown";
+            note = note || "Check the measured amount in Pantry to keep this meal purchase-free.";
+        }
+        const needsReview = question && (pantryOnly || !forced && decision !== "buy" && !restockRequested) && !covered;
         const shortage = [
             ...remaining.filter(q => q.value > 0).map(formatQuantity),
             ...(qualitative ? item.needed_amount?.split(" + ").filter(amount => !parseQuantity(amount)) ?? [] : []),
@@ -154,13 +164,13 @@ export function deriveGroceryLists({ fullyStocked, runningLow, restock, weeklyMe
             ...item,
             pantry_note: note || undefined,
             pantry_question: needsReview ? question : undefined,
-            pantry_answer: decision,
+            pantry_answer: pantryOnly && decision!=="later" ? undefined : decision,
             restock_requested: restockRequested,
             shortage_amount: needsReview || question ? undefined : covered ? restockRequested ? undefined : "0" : shortage || item.needed_amount,
         };
         if (covered && !restockRequested) {
             skippedGroceryList.push(result);
-        } else if (!removedGroceryItems.includes(item.item_key)) {
+        } else if (pantryOnly || !removedGroceryItems.includes(item.item_key)) {
             if (needsReview) checkPantryList.push(result);
             else derivedGroceryList.push(result);
         }

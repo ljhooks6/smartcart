@@ -6,6 +6,7 @@ type MealActionsProps = {
   inThisWeek: boolean;
   weekFull?: boolean;
   recipeLoading?: boolean;
+  recipeLabel?: string;
   busy?: boolean;
   onViewRecipe?: () => void;
   onAddToWeek?: () => void;
@@ -17,6 +18,7 @@ export function SmartCartMealActions({
   inThisWeek,
   weekFull = false,
   recipeLoading = false,
+  recipeLabel = "View Recipe",
   busy = false,
   onViewRecipe,
   onAddToWeek,
@@ -27,7 +29,7 @@ export function SmartCartMealActions({
     <div className="space-y-3">
       <div className={`grid gap-2 ${onViewRecipe && onAddToWeek && !inThisWeek ? "grid-cols-2" : "grid-cols-1"}`}>
       {onViewRecipe ? <button className="min-h-12 rounded-2xl bg-orange-500 px-3 py-3 text-sm font-semibold text-white transition hover:bg-orange-600 disabled:cursor-not-allowed disabled:opacity-60" disabled={recipeLoading || busy} onClick={onViewRecipe} type="button">
-        {recipeLoading ? "Loading recipe..." : "View Recipe"}
+        {recipeLoading ? "Loading recipe..." : recipeLabel}
       </button> : null}
       {onAddToWeek && !inThisWeek ? <button className="min-h-12 rounded-2xl bg-pine px-3 py-3 text-sm font-semibold text-white hover:bg-pine/90 disabled:opacity-60" disabled={weekFull || busy} onClick={onAddToWeek} type="button">{weekFull ? "This Week Full" : "Add to This Week"}</button> : null}
       </div>

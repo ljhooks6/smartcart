@@ -1,4 +1,5 @@
-export type Recipe = { title: string; prep_time_minutes: number; ingredients: string[]; steps: string[]; instructionProof?: string };
+export type GuidedCook = { method: string; prepMinutes: number; cookMinutes: number; stageTitles: string[] };
+export type Recipe = { title: string; prep_time_minutes: number; ingredients: string[]; steps: string[]; instructionProof?: string; guided?: GuidedCook };
 export type RecipeProgress = { ingredients: number[]; steps: number[] };
 export type SavedRecipe = { source: string; recipe: Recipe; progress: RecipeProgress };
 

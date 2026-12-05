@@ -15,7 +15,7 @@ const reconnectNotice = "We couldn't check your plan. We'll reconnect automatica
 const checkStatusNotice = "Wait until MealCaddie can check your previous request before starting a plan.";
 
 export function useGenerationJob({ userId, enabled, onCompleted }: {
-  userId?: string; enabled: boolean; onCompleted: (job: GenerationJob) => void;
+  userId?: string; enabled: boolean; onCompleted: (job: GenerationJob, submitted?: GenerationInput) => void;
 }) {
   const owner = userId || "guest";
   const ownerRef = useRef(owner); ownerRef.current = owner;
@@ -38,9 +38,14 @@ export function useGenerationJob({ userId, enabled, onCompleted }: {
   const apply = useCallback((next: GenerationJob | null, expectedOwner: string) => {
     if (ownerRef.current !== expectedOwner) return;
     activeJob.current = next; setJob(next);
+    let submitted: GenerationInput | undefined;
     if (next && !isActive(next.status)) {
       const key = pendingKey(expectedOwner);
-      if (loadStoredJson<PendingRequest>(key)?.jobId === next.id) clearStoredJson(key);
+      const pending=loadStoredJson<PendingRequest>(key);
+      if (pending && (pending.jobId === next.id || pending.requestKey === next.requestKey)) {
+        try { submitted=JSON.parse(pending.payload) as GenerationInput; } catch { /* Recover the plan without using the snapshot. */ }
+        clearStoredJson(key);
+      }
     }
     if (next?.status === "completed" && applied.current !== next.id) {
       const result = next.result as { meals?: unknown; desserts?: unknown } | null;
@@ -49,7 +54,7 @@ export function useGenerationJob({ userId, enabled, onCompleted }: {
       }
       applied.current = next.id;
       saveStoredJson(`mealcaddie:applied-generation:${expectedOwner}`, next.id);
-      callbackRef.current(next);
+      callbackRef.current(next,submitted);
       setShowProgress(false);
     }
     if (next?.status === "failed") {

@@ -117,7 +117,7 @@ export function SmartCartMealSections({
             const options = generatedPlan.meals.map((meal, index) => ({ meal, index })).filter(({ meal }) => getMealKind(meal) === kind);
             if (!options.length) return null;
             return <section key={kind} aria-label={`${mealKindLabel(kind)} options`}>
-              <h2 className="mb-4 font-display text-2xl text-ink">{mealKindLabel(kind)} · {options.length} options</h2>
+              <h2 className="mb-4 font-display text-2xl text-ink">{mealKindLabel(kind)} · {options.length} {options.length === 1 ? "option" : "options"}</h2>
               <div className="grid gap-4 md:grid-cols-2">
           {options.map(({ meal, index }) => {
             const versionKey = mealVersionKey(meal);
@@ -148,6 +148,7 @@ export function SmartCartMealSections({
                 </div>
 
                 <div className="space-y-3 p-4 sm:space-y-4 sm:p-5">
+                  {meal.cookMethod ? <p className="text-sm font-semibold text-pine">Guided method · check stock before cooking</p> : null}
                   <SmartCartMealDetails expanded={expandedDetailCards.has(mealCardKey)} onToggle={() => onToggleCardDetails(mealCardKey)} description={meal.description} notes={safeTrim(meal.notes)} />
                   <SmartCartMealActions
                     inThisWeek={savedMealKeys.has(mealVersionKey(meal))}
@@ -205,7 +206,7 @@ export function SmartCartMealSections({
                     </button></>}
 
                       onAddToWeek={() => onToggleDessertSave(dessert, index)}
-                      onSaveToVault={() => void onArchiveMeal({ user_id: safeTrim(userId), day: `Sweet Treat ${index + 1}`, name: dessert.title, servings: dessert.servings ?? (householdSize || 2), notes: "", description: dessert.description, dietaryRestrictions: dessert.dietaryRestrictions, ingredients: dessert.ingredients, imageUrl: dessert.imageUrl, recipeMode: dessert.recipeMode, recipeProof: dessert.recipeProof })}
+                      onSaveToVault={() => void onArchiveMeal({ user_id: safeTrim(userId), day: `Sweet Treat ${index + 1}`, name: dessert.title, servings: dessert.servings ?? (householdSize || 2), notes: "", description: dessert.description, dietaryRestrictions: dessert.dietaryRestrictions, ingredients: dessert.ingredients, imageUrl: dessert.imageUrl, recipeMode: dessert.recipeMode, recipeProof: dessert.recipeProof, cookMethod: dessert.cookMethod, pantryBatchId: dessert.pantryBatchId })}
                     />
 
                   </div>

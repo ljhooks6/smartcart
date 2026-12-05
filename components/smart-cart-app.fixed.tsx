@@ -39,6 +39,10 @@ import { SmartCartAccountDialog } from "./smart-cart-account-dialog";
 import { SmartCartScheduleDialog } from "./smart-cart-schedule-dialog";
 import { bindNewMealOwner, mealsForOwner, assignCookingDay, normalizeCookingDay, setCookingDay, replaceScheduledRecipe, sortScheduledMeals, type CookingDay } from "../lib/meal-schedule";
 import { getRecipeSourceKey, mealVersionKey, recipeSourceFields, replacementIngredientItems, type RecipeSourceMetadata } from "../lib/recipe-ingredients";
+import { cookMethodIds } from "../lib/cook-capability";
+import { formatQuantity } from "../lib/ingredient-quantity";
+import { useFreeActivePantry } from "../hooks/use-free-active-pantry";
+import { fitPantryPlan } from "../lib/pantry-plan-quantities";
 import { SmartCartWelcome } from "./smart-cart-welcome";
 import { SmartCartLibrarySections } from "./smart-cart-library-sections";
 import { SmartCartMealSections } from "./smart-cart-meal-sections";
@@ -672,10 +676,26 @@ export function SmartCartApp() {
   const pantryEntries=useMemo(()=>pantrySnapshot.owner===planOwner&&pantrySnapshot.ready?normalizePantry([...Array.from(fullyStocked,name=>({name,status:"stocked"})),...Array.from(runningLow,name=>({name,status:"low"})),...Array.from(restock,name=>({name,status:"restock"})),...formState.pantryItems.split(",").map(v=>v.trim()).filter(Boolean),...pantrySnapshot.entries]):[],[pantrySnapshot,planOwner,fullyStocked,runningLow,restock,formState.pantryItems]);
   const combinedPantryItems=useMemo(()=>formState.mealSourceMode === "pantry-only" ? generationPantryNames(pantryEntries) : pantryNames(pantryEntries),[pantryEntries,formState.mealSourceMode]);
   const pantryPayload=useMemo(()=>pantryCloudPayload(pantryEntries),[pantryEntries]);
-  function changePantryEntries(entries:PantryEntry[]){
-    setPantrySnapshot({owner:planOwner,ready:true,entries:normalizePantry(entries)});
+  const pantryBatches=[...weeklyMenu,...savedDesserts,...(generatedPlan?.meals??[]),...(generatedPlan?.desserts??[])].flatMap(meal=>
+    meal.recipeMode==="pantry-only"&&meal.pantryBatchId?[meal.pantryBatchId]:[]);
+  const freeActivePantry=useFreeActivePantry(planOwner,Boolean(user)&&!isProfileLoading&&!canPersistPantryMemory,pantryBatches);
+  const pantryForCooking=freeActivePantry.recovered ? undefined : pantryEntries;
+  const measuredMealKeys=useMemo(()=>{
+    if (!pantryForCooking) return new Set<string>();
+    const meals=[...weeklyMenu,...savedDesserts].filter(meal=>meal.recipeMode==="pantry-only"&&meal.ingredients?.length)
+      .map(meal=>({...meal,ingredients:meal.ingredients!}));
+    return new Set(fitPantryPlan(sortScheduledMeals(meals),[],{pantryInventory:pantryForCooking,
+      combinedPantryItems:generationPantryNames(pantryForCooking).join(", ")}).meals.map(mealVersionKey));
+  },[weeklyMenu,savedDesserts,pantryForCooking]);
+  function applyPantryEntries(entries:PantryEntry[]){
+    const next=normalizePantry(entries);
+    setPantrySnapshot({owner:planOwner,ready:true,entries:next});
     setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
     setFormState(current=>({...current,pantryItems:""}));
+  }
+  function changePantryEntries(entries:PantryEntry[]){
+    freeActivePantry.edit(pantryEntries,normalizePantry(entries));
+    applyPantryEntries(entries);
   }
 
   const currentSnapshot = weekSnapshot(weeklyMenu, savedDesserts, canPersistPantryMemory ? pantryPayload : null);
@@ -777,7 +797,7 @@ export function SmartCartApp() {
     diet: formState.diet,
     avoidIngredients: formState.avoidIngredients,
     availableEquipment: formState.availableEquipment,
-    pantryEntries,
+    pantryEntries: pantryForCooking ?? [],
   });
 
   const savedMealKeys = useMemo(
@@ -866,7 +886,7 @@ export function SmartCartApp() {
     });
   }
   const pantryCheck = checkPantryItems.length
-    ? <SmartCartPantryCheck key={planOwner} items={checkPantryItems} onAnswer={answerPantry} />
+    ? <SmartCartPantryCheck key={planOwner} items={checkPantryItems} onAnswer={answerPantry} onOpenPantry={()=>navigateToStage("pantry")} />
     : undefined;
   const grocerySidebar = (
     <SmartCartGrocerySidebar
@@ -934,8 +954,12 @@ export function SmartCartApp() {
     <button type="button" onClick={() => navigateToStage("week")} className="mt-4 rounded-full bg-pine px-5 py-3 text-sm font-semibold text-white">Review Your Week</button>
   </div> : null;
 
-  function handleGenerationCompleted(job: GenerationJob) {
+  function handleGenerationCompleted(job: GenerationJob, submitted?: GenerationJob["input"]) {
     const data = job.result as GenerateListResponse;
+    if (submitted?.mealSourceMode==="pantry-only"&&submitted.pantryInventory) {
+      freeActivePantry.start(job.id,Date.parse(job.created_at),[...data.meals,...data.desserts].flatMap(meal=>meal.ingredients?.map(i=>i.name)??[]),submitted.pantryInventory,
+        JSON.stringify(pantryPayload)===JSON.stringify(pantryCloudPayload(submitted.pantryInventory)));
+    } else if (job.input.mealSourceMode!=="pantry-only"&&!weeklyMenu.some(meal=>meal.pantryBatchId)) freeActivePantry.clear();
     setGeneratedPlan(data);
     persistGeneratedPlan(data);
     setHasAppliedUpgrades(Boolean(job.input.apply_upgrades));
@@ -1484,6 +1508,8 @@ export function SmartCartApp() {
       imageUrl: dessert.imageUrl,
       recipeMode: dessert.recipeMode,
       recipeProof: dessert.recipeProof,
+      cookMethod: dessert.cookMethod,
+      pantryBatchId: dessert.pantryBatchId,
     };
 
     if (!isAlreadySaved) {
@@ -1539,6 +1565,7 @@ export function SmartCartApp() {
     setRestock(new Set());
     setHasAppliedUpgrades(false);
     resetGroceryState();
+    freeActivePantry.clear();
     setMealUndo(null);
     setIsStoreMode(false);
     resetRecipeState();
@@ -1819,6 +1846,8 @@ export function SmartCartApp() {
       dietaryRestrictions: record && "dietaryRestrictions" in record && typeof record.dietaryRestrictions === "string" ? record.dietaryRestrictions : undefined,
       recipeMode: record?.recipeMode === "pantry-only" || record?.recipeMode === "pantry-and-store" ? record.recipeMode : undefined,
       recipeProof: record && typeof record.recipeProof === "string" ? record.recipeProof : undefined,
+      cookMethod: cookMethodIds.find(id=>id===record?.cookMethod),
+      pantryBatchId: record && typeof record.pantryBatchId === "string" ? record.pantryBatchId : undefined,
       scheduledDay: normalizeCookingDay(record && "scheduledDay" in record ? record.scheduledDay : undefined),
       ingredients: hydratedIngredients,
       instructions: (rawInstructions || []).filter(
@@ -2364,12 +2393,13 @@ export function SmartCartApp() {
       <SmartCartRecipeModal
         diet={formState.diet}
         userId={safeTrim(user?.id)}
-        onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => meal.day === activeRecipeMeal.day && meal.name === activeRecipeMeal.name) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
+        onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => mealVersionKey(meal)===mealVersionKey(activeRecipeMeal)) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
         activeRecipe={activeRecipe}
         activeRecipeMeal={activeRecipeMeal}
         onClose={closeRecipeModal}
         recipeError={recipeError}
         recipeLoadingMeal={recipeLoadingMeal}
+        onReviewPantry={()=>{closeRecipeModal();navigateToStage("pantry");}}
       />
         </>}>
         <PlannerPanel view="today" active={activeView === "today"}>
@@ -2395,9 +2425,25 @@ export function SmartCartApp() {
           />
         </PlannerPanel>
         <PlannerPanel view="week" active={activeView === "week"}>{weekDashboard}</PlannerPanel>
-        <PlannerPanel view="pantry" active={activeView === "pantry"}>
+            <PlannerPanel view="pantry" active={activeView === "pantry"}>
           <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Track what you have on hand. Use Save Week in Cook to sync your pantry." : "Track what you have on hand for this week. Reusable pantry memory is included with Plus."}</p>
           {kitchenLoadError && canPersistPantryMemory ? <p role="alert" className="mb-3 rounded-xl border border-berry/25 bg-white p-3 text-sm">{kitchenLoadError}</p> : null}
+          {freeActivePantry.recovered ? <section aria-labelledby="pantry-recovery-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
+            <h2 id="pantry-recovery-title" className="font-display text-xl text-pine">Review amounts from this device</h2>
+            <p className="mt-2 text-sm">These are measurements from your active plan. Check what is still on hand. Your current pantry edits take priority.</p>
+            <details className="mt-2 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-pine">See remembered amounts</summary>
+              <ul className="space-y-1 pb-2">{freeActivePantry.recovered.current.map(item=><li key={item.name}>{item.name} · {item.quantity===undefined?"Amount unknown":formatQuantity({value:item.quantity,unit:item.unit??""})}</li>)}</ul>
+            </details>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="min-h-11 rounded-full bg-pine px-4 py-2 text-sm font-semibold text-white" onClick={()=>{
+                const recovered=freeActivePantry.confirm(pantryEntries);
+                if(recovered){applyPantryEntries(recovered);showToast("Current pantry updated for this device.","success");}
+                else showToast("Saved measurements are unavailable. Enter current amounts below.","info");
+              }}>These amounts still match</button>
+              <button type="button" className="min-h-11 px-3 font-semibold text-pine underline" onClick={()=>freeActivePantry.clear()}>Forget remembered amounts</button>
+            </div>
+          </section>:null}
+          {freeActivePantry.storageFailed?<p role="status" className="mb-3 text-sm text-berry">This browser could not remember the active plan pantry. Enter current amounts again after restarting.</p>:null}
           <div>
             {activeView === "pantry" ? (
               pantrySnapshot.owner === planOwner && pantrySnapshot.ready
@@ -2504,6 +2550,8 @@ export function SmartCartApp() {
                 onRemoveFromWeeklyMenu={handleRemoveFromWeeklyMenu}
                 onToggleCardDetails={handleToggleCardDetails}
                 recipeLoadingMeal={recipeLoadingMeal}
+                measuredMealKeys={measuredMealKeys}
+                onReviewPantry={()=>navigateToStage("pantry")}
                 savedDesserts={savedDesserts}
                 weeklyMenu={weeklyMenu}
                 onScheduleMeal={handleScheduleMeal} onManageSchedule={meal=>setMealToSchedule({meal,fromVault:false,editing:true})}

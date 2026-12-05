@@ -1,4 +1,5 @@
 import { mergeDietaryEntries, readDiet, writeDiet } from "./dietary-safety.ts";
+import type { CookMethodId } from "./cook-capability.ts";
 
 type RecipeIngredient = { name: string; amount: string };
 
@@ -8,7 +9,7 @@ export function replacementIngredientItems(lines:string[]){
   return lines.map(name=>({name:name.trim(),amount:"",price:0}));
 }
 
-export type RecipeSourceMetadata = { recipeMode?: "pantry-only" | "pantry-and-store"; recipeProof?: string };
+export type RecipeSourceMetadata = { recipeMode?: "pantry-only" | "pantry-and-store"; recipeProof?: string; cookMethod?: CookMethodId; pantryBatchId?: string };
 type RecipeSource = RecipeSourceMetadata & {
   name: string;
   notes?: string;

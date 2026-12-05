@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { cookMethodIds } from "./cook-capability.ts";
 
 export type RecipeSnapshot = {
   name: string;
@@ -14,6 +15,7 @@ const contexts = z.object({
   id: z.string().uuid(),
   origin: z.enum(["generated", "replacement"]),
   mode: z.enum(["pantry-and-store", "pantry-only"]),
+  cookMethod: z.enum(cookMethodIds).optional(),
   snapshot: z.string().regex(/^[a-f0-9]{64}$/),
   diet: z.string().max(18000),
   avoidIngredients: z.string().max(7000),
@@ -31,6 +33,7 @@ export const maxRecipeProofSize = 40000;
 function recipeKeys() {
   const keys = new Map<string, string>();
   const entries = process.env.MEALCADDIE_RECIPE_KEYS?.split(",") ?? [];
+  if (entries.length > 12) return keys;
   for (const entry of entries) {
     const [id, key, extra] = entry.trim().split(":");
     if (extra !== undefined || !idFormat.test(id) || !secretFormat.test(key ?? "") || keys.has(id)) return new Map<string, string>();
@@ -65,7 +68,7 @@ function verify(owner: string, purpose: string, token: string) {
   if (!key) return null;
   const supplied = Buffer.from(mac, "base64url");
   const expected = authenticate(key, purpose, owner, id, payload);
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected) ? payload : null;
+  return supplied.toString("base64url") === mac && supplied.length === expected.length && timingSafeEqual(supplied, expected) ? payload : null;
 }
 
 export function issueRecipeProof(owner: string, meal: RecipeSnapshot, constraints: Constraints) {
@@ -83,9 +86,10 @@ export function resolveRecipeProof(owner: string, proof: string, meal: RecipeSna
   } catch { return null; }
 }
 
-export type CachedInstructions = { title: string; prep_time_minutes: number; ingredients: string[]; steps: string[] };
+export type CachedInstructions = { title: string; prep_time_minutes: number; ingredients: string[]; steps: string[]; guided?: { method: string; prepMinutes: number; cookMinutes: number; stageTitles: string[] } };
 export function recipeCacheDigest(proof: string, restrictions: unknown, recipe: CachedInstructions) {
-  return createHash("sha256").update(JSON.stringify([proof, restrictions, recipe.title, recipe.prep_time_minutes, recipe.ingredients, recipe.steps])).digest("base64url");
+  const guided = recipe.guided && [recipe.guided.method, recipe.guided.prepMinutes, recipe.guided.cookMinutes, recipe.guided.stageTitles];
+  return createHash("sha256").update(JSON.stringify([proof, restrictions, recipe.title, recipe.prep_time_minutes, recipe.ingredients, recipe.steps, ...(guided ? [guided] : [])])).digest("base64url");
 }
 export function issueInstructionProof(owner: string, digest: string) { return sign(owner, "recipe-instructions-v1", digest); }
 export function verifyInstructionProof(owner: string, digest: string, proof: string) { return verify(owner, "recipe-instructions-v1", proof) === digest; }

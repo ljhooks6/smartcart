@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getMealRequestHeaders } from "../lib/meal-request-headers";
 import { getRecipeSourceKey, recipeSourceFields, type RecipeSourceMetadata } from "../lib/recipe-ingredients";
-import { normalizeRecipe, normalizeSavedRecipes, recipeStorageKey, rememberRecipe } from "../lib/recipe-progress";
+import { normalizeRecipe, normalizeSavedRecipes, recipeStorageKey, rememberRecipe, type GuidedCook } from "../lib/recipe-progress";
 import { loadStoredJson, saveStoredJson } from "../lib/smart-cart-persistence";
 import { pantryCloudPayload, type PantryEntry } from "../lib/pantry";
 
@@ -41,6 +41,7 @@ type RecipeResponse = {
   ingredients: string[];
   steps: string[];
   instructionProof?: string;
+  guided?: GuidedCook;
 };
 
 type UseSmartCartRecipeArgs = {
@@ -67,6 +68,7 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
   const currentOwner=useRef(userId);currentOwner.current=userId;
   const currentPantry=useRef(pantryEntries);currentPantry.current=pantryEntries;
   const cacheOwner=useRef(userId);
+  const requests=useRef(new Set<string>());
 
   // A recipe generated under different restrictions must not bypass new checks.
   const preferenceKey = JSON.stringify(["food-quality-v2", diet, avoidIngredients, availableEquipment]);
@@ -153,6 +155,7 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
         ingredients: data.ingredients,
         steps: data.steps,
         instructionProof: data.instructionProof,
+        guided: data.guided,
       });
       if (!recipeData) { setRecipeError("This recipe was incomplete. Please close it and try again."); return null; }
 
@@ -178,9 +181,12 @@ export function useSmartCartRecipe({ householdSize, userId, diet, avoidIngredien
   }
 
   async function handleGetRecipe(meal: MealPlanItem) {
+    const key=JSON.stringify([userId,sourceFor(meal)]);
+    if(requests.current.has(key))return;
+    requests.current.add(key);
     requestVersion.current += 1;
     setActiveRecipeMeal(meal);
-    await fetchRecipeForMeal(meal);
+    try { await fetchRecipeForMeal(meal); } finally { requests.current.delete(key); }
   }
 
   async function handleGetDessertRecipe(dessert: GeneratedDessert, index: number) {

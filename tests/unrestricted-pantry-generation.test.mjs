@@ -109,7 +109,7 @@ test('unrestricted serialized Pantry Only completes generation with one mocked p
  class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify({meals:[{day:'Day 1',name:'Scallion Rice Skillet',description:'Tender rice with green onion.',prep_time_minutes:20,ingredients:[{name:'Dry white rice',amount:'1 cup',price:0},{name:'Scallions',amount:'1',price:0}]}],desserts:[],estimated_total_cost:0,budget_summary:'Synthetic pantry options',upgrade_available:false})}}]};}}};}
  const generate=loader({openai:Provider,'./beta-pilot-ai':{pilotAIBudget:async()=>null}})('lib/meal-generation.ts').generateMealPlan;
  const diet=clientDiet(writeDiet('',empty));
- const response=await generate({...base,diet},'free');
+ const response=await generate({...base,diet},'free',undefined,{},undefined,false);
  assert.equal(response.status,200);assert.equal(calls,1);const body=await response.json();assert.equal(body.meals.length,1);assert.equal(body.meals[0].dietaryRestrictions,diet);
 }));
 

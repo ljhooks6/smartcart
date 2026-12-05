@@ -144,7 +144,7 @@ test('a provider ignoring variety does not cause an automatic paid retry or disc
   assert.ok((await response.json()).varietyReview.recentFamilyRepeats.includes('fried rice'));
   const names=['Eggs','Turkey','Beef','Pork','Salmon','Tofu','Cooked beans'];
   const constrained = await generate({ ...input, mealSourceMode: 'pantry-only', combinedPantryItems: names.join(', '),
-    pantryInventory:names.map(name=>({name,quantity:1,unit:'each',status:'owned'})) }, 'free', undefined, context);
+    pantryInventory:names.map(name=>({name,quantity:1,unit:'each',status:'owned'})) }, 'free', undefined, context, undefined, false);
   assert.equal(constrained.status, 200); assert.equal(calls, 2);
 });
 

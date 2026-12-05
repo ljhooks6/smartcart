@@ -12,7 +12,8 @@ async function run(value,extra={},plan='free'){
   let calls=0;
   class Provider{chat={completions:{create:async()=>{calls++;if(value instanceof Error)throw value;return {choices:[{message:{content:JSON.stringify(value)}}]};}}};}
   const fn=loader({'./household-restrictions-server':unrestrictedHousehold,'openai':Provider,'./beta-pilot-ai':{pilotAIBudget:async()=>null}})('lib/meal-generation.ts').generateMealPlan;
-  const response=await fn({...input,...extra},plan);
+  // These compatibility cases isolate the original quantity and pricing contract.
+  const response=await fn({...input,...extra},plan,undefined,{},undefined,false);
   return {status:response.status,body:await response.json(),calls};
  });
 }
@@ -106,16 +107,21 @@ test('pantry prompts share the validator inventory and do not demand seven dinne
 });
 
 test('synthetic worker completes a short plan without changing existing plan quotas or ownership',async()=>{
+ const ingredients=[['Tomatoes','2 each',2,'each'],['Cucumbers','1 each',1,'each'],['Canned chickpeas (drained)','1 cup',1,'cup'],['Olive oil','1 tbsp',1,'tbsp']];
+ const pantryInventory=ingredients.map(([name,,quantity,unit])=>({name,quantity,unit,status:'owned'}));
+ const supported={...dish('Chickpea and cucumber salad',ingredients.map(([name,amount])=>({name,amount,price:0}))),cookMethod:'canned-legume-salad-v1'};
  for(const plan of ['free','plus']){
-  const job={id:'11111111-1111-4111-8111-111111111111',user_id:'owner-'+plan,owner_key:'user:owner-'+plan,plan,attempts:1,input:{...input}};
+  const job={id:'11111111-1111-4111-8111-111111111111',user_id:'owner-'+plan,owner_key:'user:owner-'+plan,plan,attempts:1,input:{...input,
+   pantryInventory,combinedPantryItems:pantryInventory.map(item=>item.name).join(', ')}};
   let calls=0,finished;
-  class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify(answer([dish()]))}}]};}}};}
+  class Provider{chat={completions:{create:async()=>{calls++;return {choices:[{message:{content:JSON.stringify(answer([supported]))}}]};}}};}
   const load=loader({'./household-restrictions-server':unrestrictedHousehold,openai:Provider,'./product-access':{productAccessForUser:async()=>({allowed:true}),productGateEnabled:()=>true},'./legal-agreements':{agreementsForUser:async()=>true},'./beta-feature-membership':{loadFeaturePlan:async id=>{assert.equal(id,job.user_id);return plan;}},'./generation-jobs':{claimGenerationJob:async()=>({job}),finishGenerationJob:async(...args)=>{finished=args;}},'./generation-meal-history':{recentGenerationMeals:async()=>({recentMeals:[]})},'./beta-plan-engagement':{recordPlanEngagement:async()=>{}},'./beta-pilot-ai':{pilotAIBudget:async()=>null}});
   await withEnv({OPENAI_API_KEY:'mock-only',MEALCADDIE_RECIPE_KEYS:'test:'+'a'.repeat(64)},()=>{
    return load('lib/generation-worker.ts').processGenerationJob(job.id);
   });
   assert.equal(finished[0].user_id,job.user_id);assert.equal(finished[1],'completed');assert.equal(finished[2].meals.length,1);assert.equal(calls,1);
   assert.match(finished[2].meals[0].recipeProof,/^test\./);
+  assert.equal(finished[2].meals[0].cookMethod,'canned-legume-salad-v1');
   assert.equal(load('lib/generation-request.ts').generationLimits(plan).limit,plan==='plus'?20:5);
  }
 });
