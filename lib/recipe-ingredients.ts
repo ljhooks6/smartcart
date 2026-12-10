@@ -9,7 +9,7 @@ export function replacementIngredientItems(lines:string[]){
   return lines.map(name=>({name:name.trim(),amount:"",price:0}));
 }
 
-export type RecipeSourceMetadata = { recipeMode?: "pantry-only" | "pantry-and-store"; recipeProof?: string; cookMethod?: CookMethodId; pantryBatchId?: string };
+export type RecipeSourceMetadata = { recipeMode?: "pantry-only" | "pantry-and-store"; recipeProof?: string; cookMethod?: CookMethodId; pantryBatchId?: string; occurrenceId?:string };
 type RecipeSource = RecipeSourceMetadata & {
   name: string;
   notes?: string;

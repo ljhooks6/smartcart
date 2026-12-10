@@ -11,11 +11,11 @@ type Meal = RecipeSourceMetadata & { name: string; dietaryRestrictions?: string;
 type Props = {
   diet: string;
   activeRecipe: Recipe | undefined; activeRecipeMeal: Meal | null; onClose: () => void;
-  recipeError: string | null; recipeLoadingMeal: string | null; userId: string; onCooked?: () => void;
+  recipeError: string | null; recipeLoadingMeal: string | null; userId: string; onCooked?: () => void; onRecordCooking?: () => void;
   onReviewPantry?: () => void;
 };
 
-function InteractiveRecipe({ recipe, meal, userId, onCooked }: { recipe: Recipe; meal: Meal; userId: string; onCooked?: () => void }) {
+function InteractiveRecipe({ recipe, meal, userId, onCooked,onRecordCooking }: { recipe: Recipe; meal: Meal; userId: string; onCooked?: () => void; onRecordCooking?:()=>void }) {
   const source = recipe.instructionProof ? JSON.stringify([getRecipeSourceKey(meal), recipe.instructionProof]) : getRecipeSourceKey(meal);
   const storageKey = recipeStorageKey(userId);
   const [progress, setProgress] = useState<RecipeProgress>(() => normalizeProgress(normalizeSavedRecipes(loadStoredJson(storageKey)).find(item => item.source === source)?.progress, recipe));
@@ -64,17 +64,18 @@ function InteractiveRecipe({ recipe, meal, userId, onCooked }: { recipe: Recipe;
         <div className="mt-5 flex gap-2"><button type="button" disabled={step === 0} onClick={() => setStep(step - 1)} className="min-h-11 rounded-xl border border-pine/20 bg-white px-4 text-sm font-semibold text-pine disabled:opacity-50">Previous</button><button type="button" onClick={markStep} className="min-h-11 flex-1 rounded-xl bg-pine px-3 py-3 text-sm font-semibold text-white">{progress.steps.includes(step) ? step === recipe.steps.length - 1 ? "Step completed" : "Next step" : step === recipe.steps.length - 1 ? "Mark step done" : "Done & next"}</button></div>
       </div>
       <details className="mt-3"><summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold text-pine">All cooking steps</summary><ol className="divide-y divide-pine/10">{recipe.steps.map((text, index) => <li key={index}><label className="flex cursor-pointer gap-3 py-4 text-sm leading-6"><input aria-label={`Step ${index + 1} completed`} type="checkbox" className="mt-1 h-5 w-5 shrink-0 accent-pine" checked={progress.steps.includes(index)} onChange={() => update({ ...progress, steps: toggleProgressIndex(progress.steps, index) })} /><span><strong>{index + 1}.</strong> {text}</span></label></li>)}</ol></details>
-      {onCooked ? <button type="button" onClick={onCooked} className="mt-4 min-h-12 w-full rounded-2xl bg-orange-500 px-4 py-3 text-sm font-semibold text-white">Cooked It</button> : null}
+      {onRecordCooking ? <button type="button" onClick={onRecordCooking} className="mt-4 min-h-12 w-full rounded-2xl bg-orange-500 px-4 py-3 text-sm font-semibold text-white">Record cooked batch</button> : null}
+      {onCooked ? <button type="button" onClick={onCooked} className="mt-3 min-h-11 w-full rounded-2xl border border-pine/25 px-4 py-2 text-sm font-semibold text-pine">{onRecordCooking ? "Finish without recording stock" : "Cooked It"}</button> : null}
     </section>}
     <div className="mt-5 border-t border-pine/10 pt-3"><p className="text-xs leading-5 text-ink/70">Recipe checkoffs stay on this device and don’t change your shopping list.</p>{storageFailed ? <p role="status" className="mt-2 text-sm text-berry">This device couldn’t save your progress. It will last while this recipe stays open.</p> : null}<button type="button" onClick={() => { update({ ingredients: [], steps: [] }); setStep(0); }} className="mt-2 min-h-11 text-sm font-semibold text-pine underline underline-offset-4">Reset recipe progress</button></div>
   </div>;
 }
 
-export function SmartCartRecipeModal({ diet, activeRecipe, activeRecipeMeal, onClose, recipeError, recipeLoadingMeal, userId, onCooked, onReviewPantry }: Props) {
+export function SmartCartRecipeModal({ diet, activeRecipe, activeRecipeMeal, onClose, recipeError, recipeLoadingMeal, userId, onCooked, onReviewPantry,onRecordCooking }: Props) {
   if (!activeRecipeMeal) return null;
   return <SmartCartDialog open title="Recipe" onClose={onClose}>
     <DietarySafetySummary diet={mergeRecipeDiets(diet,activeRecipeMeal.dietaryRestrictions)} value={activeRecipe || activeRecipeMeal} />
-    {activeRecipe ? <InteractiveRecipe key={`${userId}:${getRecipeSourceKey(activeRecipeMeal)}:${activeRecipe.instructionProof??""}`} recipe={activeRecipe} meal={activeRecipeMeal} userId={userId} onCooked={onCooked} /> : <><h3 className="font-display text-2xl">{activeRecipeMeal.name}</h3><p role={recipeError?"alert":"status"} className="mt-5 rounded-2xl bg-cream p-4 text-sm leading-6 text-ink/70">{recipeError || (recipeLoadingMeal === activeRecipeMeal.name ? "Checking your recipe and kitchen settings…" : "Getting your recipe ready…")}</p>
+    {activeRecipe ? <InteractiveRecipe key={`${userId}:${getRecipeSourceKey(activeRecipeMeal)}:${activeRecipe.instructionProof??""}`} recipe={activeRecipe} meal={activeRecipeMeal} userId={userId} onCooked={onCooked} onRecordCooking={onRecordCooking} /> : <><h3 className="font-display text-2xl">{activeRecipeMeal.name}</h3><p role={recipeError?"alert":"status"} className="mt-5 rounded-2xl bg-cream p-4 text-sm leading-6 text-ink/70">{recipeError || (recipeLoadingMeal === activeRecipeMeal.name ? "Checking your recipe and kitchen settings…" : "Getting your recipe ready…")}</p>
       {recipeError && activeRecipeMeal.recipeMode==="pantry-only" && onReviewPantry ? <button type="button" className="mt-3 min-h-11 font-semibold text-pine underline" onClick={onReviewPantry}>Review Pantry</button> : null}</>}
   </SmartCartDialog>;
 }

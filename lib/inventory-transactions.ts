@@ -2,16 +2,17 @@ import { measuredFormChoices, needsMeasuredForm, readIngredientIdentity } from "
 import { catalogSuggestion } from "./ingredient-search.ts";
 import { convertQuantity, formatQuantity, isPackageUnit, parseIngredient, parseQuantity } from "./ingredient-quantity.ts";
 import type { PantryEntry } from "./pantry.ts";
+import { prepareKitchenOperation, type BatchChange, type CookCommand, type KitchenHistory, type LeftoverCommand } from "./kitchen-transactions.ts";
 
 export const purchaseUnits = ["each", "clove", "g", "kg", "oz", "lb", "ml", "l", "cup", "fl oz", "tsp", "tbsp", "can", "bag", "box", "jar", "bottle", "pack"] as const;
 export type PurchaseUnit = typeof purchaseUnits[number];
 export type PurchaseLine = { source: string; name: string; quantity: number; unit: PurchaseUnit; measuredBefore?: number };
 export type StockChange = { before: PantryEntry | null; after: PantryEntry | null };
-export type InventoryCommand = { id: string; revision: number } & ({ kind: "purchase"; lines: PurchaseLine[] } | { kind: "correction"; receipt: string });
+export type InventoryCommand = { id: string; revision: number } & ({ kind: "purchase"; lines: PurchaseLine[] } | { kind: "correction"; receipt: string } | CookCommand | LeftoverCommand);
 export type InventoryReceipt = {
-  id: string; revision: number; at: string; command: InventoryCommand; changes: StockChange[];
+  id: string; revision: number; at: string; command: InventoryCommand; changes: StockChange[]; batch?:BatchChange;
 };
-export type InventoryState = { revision: number; entries: PantryEntry[]; receipts: InventoryReceipt[]; retired?: {id:string;sources:string[]}[] };
+export type InventoryState = { revision: number; entries: PantryEntry[]; receipts: InventoryReceipt[]; retired?: {id:string;sources:string[]}[]; kitchen?:KitchenHistory };
 export class InventoryError extends Error {
   constructor(message: string, public readonly code: "invalid" | "stale" | "conflict" = "invalid") { super(message); }
 }
@@ -107,7 +108,8 @@ export function prepareInventoryOperation(state: InventoryState, command: Invent
   }
   if (state.retired?.some(item=>item.id===command.id)) throw new InventoryError("This confirmation has expired. Check your current amounts in Pantry.", "conflict");
   if (command.revision !== state.revision) throw new InventoryError("Pantry changed since this review. Refresh the amounts and review again.", "stale");
-  const changes = command.kind === "purchase" ? purchaseChanges(state.entries, command.lines) : correctionChanges(state, command.receipt);
+  const outcome = command.kind==="cook" || command.kind==="leftover" ? prepareKitchenOperation(state,command.id,command,at) : undefined;
+  const changes = outcome?.changes ?? (command.kind === "purchase" ? purchaseChanges(state.entries, command.lines) : command.kind==="correction" ? correctionChanges(state, command.receipt) : []);
   if (command.kind === "purchase") {
     const used = new Set([
       ...state.receipts.flatMap(item => item.command.kind === "purchase" ? item.command.lines.map(line => line.source) : []),
@@ -117,8 +119,8 @@ export function prepareInventoryOperation(state: InventoryState, command: Invent
   }
   const entries = applyStockChanges(state.entries, changes);
   if (entries.length > 200) invalid("Your pantry is full. Remove an unused item before transferring.");
-  const receipt = {id:command.id, revision:state.revision + 1, at, command, changes};
-  return { receipt, replay:false, state:{...state,revision:receipt.revision, entries, receipts:[receipt,...state.receipts]} };
+  const receipt:InventoryReceipt = {id:command.id, revision:state.revision + 1, at, command, changes,...(outcome?.batch ? {batch:outcome.batch} : {})};
+  return { receipt, replay:false, state:{...state,revision:receipt.revision, entries, receipts:[receipt,...state.receipts],...(outcome ? {kitchen:outcome.kitchen} : {})} };
 }
 
 function correctionChanges(state: InventoryState, id: string) {

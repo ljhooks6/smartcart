@@ -27,7 +27,7 @@ export function selectTodayTask({ needsReview, isPlanning, loading, loadError, s
   return hasOptions ? "meals" : "plan";
 }
 
-export function TodaySummary({ onNavigate, meals, hasSelectedMeals, groceryCount, collectedCount, pantryCheckCount, vaultCount, hasOptions, isPlanning, loading = false, loadError, onViewProgress, onReviewRecovery, onRetryWeek, onReviewPantry }: {
+export function TodaySummary({ onNavigate, meals, hasSelectedMeals, groceryCount, collectedCount, pantryCheckCount, vaultCount, hasOptions, isPlanning, loading = false, loadError, onViewProgress, onReviewRecovery, onRetryWeek, onReviewPantry, preparedCount = 0 }: {
   onNavigate: (view: PlannerView) => void;
   meals: { name: string; day: string }[];
   hasSelectedMeals: boolean;
@@ -43,6 +43,7 @@ export function TodaySummary({ onNavigate, meals, hasSelectedMeals, groceryCount
   onViewProgress: () => void;
   onReviewRecovery?: () => void;
   onReviewPantry?: () => void;
+  preparedCount?: number;
 }) {
   const [weekday, setWeekday] = useState<string | null>(null);
   useEffect(() => {
@@ -83,6 +84,11 @@ export function TodaySummary({ onNavigate, meals, hasSelectedMeals, groceryCount
       <button type="button" onClick={() => onNavigate("week")}><span className={styles.quickIcon}><PlannerIcon name="week" /></span>View your week</button>
       <button type="button" onClick={() => onNavigate("shop")}><span className={styles.quickIcon}><PlannerIcon name="shop" /></span>Shopping list</button>
     </div>
+    {preparedCount ? <section className={styles.card} aria-label="Prepared leftovers">
+      <h2>Prepared leftovers</h2>
+      <p>{preparedCount} {preparedCount === 1 ? "batch" : "batches"} to review.</p>
+      <button type="button" className={styles.textAction} onClick={() => onNavigate("cook")}>Open cooking records <span aria-hidden="true">→</span></button>
+    </section> : null}
     <div className={styles.summary}>
       <section className={styles.card} aria-label="Scheduled meals">
         <h2>On your calendar</h2>
