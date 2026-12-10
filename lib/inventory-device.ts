@@ -65,7 +65,9 @@ export async function commitDeviceInventory(owner: string, initial: PantryEntry[
   const result = await transact(owner, "readwrite", current => {
     const now=Date.now();
     const outcome = prepareInventoryOperation(trimInventoryHistory(current ?? emptyInventory(initial),now),command,new Date(now).toISOString());
-    const next = {...outcome.state, recordedAt:outcome.replay ? current?.recordedAt ?? Date.now() : Date.now()};
+    // Using prepared portions is independent of counting raw Pantry stock.
+    const recordedAt = outcome.replay || command.kind === "leftover" ? current?.recordedAt ?? now : now;
+    const next = {...outcome.state, recordedAt};
     return { result:{...next, receipt:outcome.receipt}, next:outcome.replay ? undefined : next };
   });
   announce(owner);

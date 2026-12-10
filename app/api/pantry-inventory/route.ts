@@ -32,12 +32,15 @@ function storageError(code?: string) {
 
 type CloudState = InventoryState & {receipt:InventoryReceipt | null};
 type InventoryRpc = {
-  rpc(name:"mealcaddie_cloud_inventory", args:{p_owner:string;p_operation:string|null}):PromiseLike<{data:CloudState|null;error:{code?:string}|null}>;
+  rpc(name:"mealcaddie_cloud_inventory"|"mealcaddie_kitchen_inventory", args:{p_owner:string;p_operation:string|null}):PromiseLike<{data:CloudState|null;error:{code?:string}|null}>;
   rpc(name:"mealcaddie_commit_inventory", args:{p_owner:string;p_command:InventoryCommand;p_changes:ReturnType<typeof prepareInventoryOperation>["receipt"]["changes"]}):PromiseLike<{data:CloudState|null;error:{code?:string}|null}>;
 };
 const inventoryRpc = () => getSupabaseAdminClient() as unknown as InventoryRpc;
 async function read(owner: string, id?: string) {
-  return inventoryRpc().rpc("mealcaddie_cloud_inventory",{p_owner:owner,p_operation:id ?? null});
+  const scoped={p_owner:owner,p_operation:id ?? null};
+  const kitchen=await inventoryRpc().rpc("mealcaddie_kitchen_inventory",scoped);
+  if(!["PGRST202","42883"].includes(kitchen.error?.code ?? ""))return kitchen;
+  return inventoryRpc().rpc("mealcaddie_cloud_inventory",scoped);
 }
 
 export async function GET(request: Request) {
@@ -69,7 +72,11 @@ export async function POST(request: Request) {
     // authority for exact replays; avoid treating ordering as a different request.
     const changes=state.receipt ? [] : prepareInventoryOperation(state,command,new Date().toISOString()).receipt.changes;
     const committed=await inventoryRpc().rpc("mealcaddie_commit_inventory",{p_owner:owner,p_command:command,p_changes:changes});
-    return committed.error ? storageError(committed.error.code) : reply(committed.data);
+    if(committed.error)return storageError(committed.error.code);
+    // A17 and A18 share the revision. The upgraded read includes prepared food
+    // after a purchase and returns the same durable receipt.
+    const latest=state.kitchen ? await read(owner,command.id) : committed;
+    return latest.error ? storageError(latest.error.code) : reply(latest.data);
   } catch(error) {
     return error instanceof InventoryError ? reply({code:error.code,error:error.message},error.code==="invalid"?422:409) : storageError();
   }

@@ -93,3 +93,5 @@ export function recipeCacheDigest(proof: string, restrictions: unknown, recipe: 
 }
 export function issueInstructionProof(owner: string, digest: string) { return sign(owner, "recipe-instructions-v1", digest); }
 export function verifyInstructionProof(owner: string, digest: string, proof: string) { return verify(owner, "recipe-instructions-v1", proof) === digest; }
+export function issueCookingAuthorization(owner:string, digest:string) { return sign(owner,"cooking-session-v1",digest); }
+export function verifyCookingAuthorization(owner:string,digest:string,proof:string) { return verify(owner,"cooking-session-v1",proof)===digest; }
