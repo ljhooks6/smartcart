@@ -43,6 +43,6 @@ export function bindNewMealOwner<T extends {user_id?:string}>(meal:T,owner:strin
 // pending. Recipe fields come from the replacement; do not retain stale steps.
 export function replaceScheduledRecipe<T extends ScheduledMeal>(current:T,replacement:T):T{
  if(current.user_id!==replacement.user_id||current.day!==replacement.day)return current;
- return {...replacement,scheduledDay:current.scheduledDay};
+ return {...replacement,scheduledDay:current.scheduledDay,occurrenceId:current.occurrenceId,dbId:current.dbId};
 }
 
