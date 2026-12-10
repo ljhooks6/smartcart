@@ -3,6 +3,9 @@ import type { PantryEntry } from "./pantry.ts";
 
 const storeName = "accounts";
 const channelName = "mealcaddie-inventory-changes-v1";
+// Old clients open version 1 explicitly. Keep the existing store and values,
+// but prevent those clients from writing after the upgrade.
+const databaseVersion = 2;
 export type DeviceInventory = InventoryState & { recordedAt: number };
 const sevenDays = 7 * 86400000;
 export function deviceStockNeedsMeasurement(state: DeviceInventory) {
@@ -11,11 +14,28 @@ export function deviceStockNeedsMeasurement(state: DeviceInventory) {
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("mealcaddie-inventory-v1", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error("Close older MealCaddie tabs before using device inventory."));
+    const request = indexedDB.open("mealcaddie-inventory-v1", databaseVersion);
+    let blocked = false;
+    request.onupgradeneeded = event => {
+      if (blocked) {
+        request.transaction?.abort();
+      } else if (event.oldVersion === 0) {
+        request.result.createObjectStore(storeName);
+      }
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      if (blocked) db.close();
+      else resolve(db);
+    };
+    request.onerror = () => reject(request.error?.name === "VersionError"
+      ? new InventoryError("Reload the current MealCaddie version to open this device’s inventory.", "stale")
+      : request.error);
+    request.onblocked = () => {
+      blocked = true;
+      reject(new InventoryError("Close older MealCaddie tabs, then reload to open device inventory.", "stale"));
+    };
   });
 }
 

@@ -794,14 +794,17 @@ export function SmartCartApp() {
   }, [user?.id, loadedCloudUser, recoveredDraftUser, currentSnapshot, savedSnapshot, weeklyMenu, savedDesserts, canPersistPantryMemory, combinedPantryItems,pantryPayload, saveStatus,cloud?.revision]);
 
   useEffect(() => {
+    setArchivedMeals([]);
+    setVaultLoadError(null);
+  }, [user?.id]);
+
+  useEffect(() => {
     setLoadedCloudUser(null);
     setRecoveredDraftUser(null);
     setSavedSnapshot(null);
     setSaveStatus("idle");
     setCloudSyncMessage("");
-    setArchivedMeals([]);
     setMealToSchedule(null);
-    setVaultLoadError(null);
     setPantrySnapshot({owner:user?.id||"guest",ready:false,entries:[]});setPantryCloudReady(false);
     setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
     if (user?.id) {
@@ -1549,6 +1552,7 @@ export function SmartCartApp() {
       meal.dbId
         ? candidate.dbId === meal.dbId
         : mealVersionKey(candidate) === mealVersionKey(meal);
+    const occurrence = { ...meal, occurrenceId: crypto.randomUUID() };
 
     // Adding a favorite to this week keeps its reusable cloud Vault copy.
 
@@ -1556,7 +1560,7 @@ export function SmartCartApp() {
       setSavedDesserts((current) =>
         current.some((savedDessert) => mealMatcher(savedDessert))
           ? current
-          : [...current, meal],
+          : [...current, occurrence],
       );
       showToast(`${meal.name} is in This Week and included in your shopping list.`, "success");
       return;
@@ -1571,7 +1575,7 @@ export function SmartCartApp() {
         return current;
       }
 
-      return [...current, meal];
+      return [...current, occurrence];
     });
     showToast(`${meal.name} is in This Week and included in your shopping list.`, "success");
   }

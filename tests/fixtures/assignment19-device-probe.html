@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Synthetic device upgrade probe</title></head>
+<body>
+<h1>Device inventory version rehearsal</h1>
+<p>This loopback-only fixture works with one named synthetic record. It never displays or modifies other records.</p>
+<button type="button" id="seed">Seed v1 synthetic record</button>
+<button type="button" id="release" disabled>Release old tab’s connection</button>
+<button type="button" id="check">Verify v1 is blocked and v2 preserved the record</button>
+<p role="status" id="result"></p>
+<script>
+const name="mealcaddie-inventory-v1",key="assignment19-device-probe",status=document.getElementById("result");
+let held;
+const report=message=>{status.textContent=message;};
+const open=(version)=>new Promise((resolve,reject)=>{
+  const request=indexedDB.open(name,version);
+  request.onerror=()=>reject(request.error);
+  request.onsuccess=()=>resolve(request.result);
+  request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains("accounts"))request.result.createObjectStore("accounts");};
+});
+const record={revision:9,entries:[{name:"Carrots",quantity:3,unit:"each",status:"owned"}],receipts:[],recordedAt:1577836800000,
+  kitchen:{sessions:["probe-session"],completed:["probe-meal"],batches:[{id:"probe-batch",remaining:1}]}};
+document.getElementById("seed").onclick=async()=>{
+  try{
+    const db=await open(1);
+    const transaction=db.transaction("accounts","readwrite");
+    transaction.objectStore("accounts").put(record,key);
+    transaction.oncomplete=()=>{
+      held=db;
+      document.getElementById("seed").disabled=true;
+      document.getElementById("release").disabled=false;
+      report("Seeded synthetic stock and prepared-food record. Old connection held.");
+    };
+    transaction.onabort=()=>{db.close();report("FAIL while seeding.");};
+  }catch(error){report("STOP: "+error.name);}
+};
+document.getElementById("release").onclick=()=>{
+  held?.close();held=undefined;
+  document.getElementById("release").disabled=true;
+  report("Old connection released. Reload the current app.");
+};
+document.getElementById("check").onclick=async()=>{
+  try{
+    const wrong=await open(1);wrong.close();report("FAIL: old client still opens inventory.");return;
+  }catch(error){if(error.name!=="VersionError"){report("FAIL: "+error.name);return;}}
+  try{
+    const db=await open(2);
+    const transaction=db.transaction("accounts","readonly"), request=transaction.objectStore("accounts").get(key);
+    request.onsuccess=()=>report(JSON.stringify(request.result)===JSON.stringify(record)
+      ?"PASS: old client denied; revision, raw stock, cooked occurrence and batch preserved."
+      :"FAIL: the synthetic record did not survive.");
+    transaction.oncomplete=()=>db.close();
+  }catch(error){report("FAIL: "+error.name);}
+};
+</script>
+</body></html>
