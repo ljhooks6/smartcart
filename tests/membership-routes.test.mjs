@@ -16,7 +16,7 @@ function fixture({ plan = 'free', invalid = false, outage = false } = {}) {
   class OpenAI { chat = { completions: { create: async options => { calls.push(options); throw Error('provider intercepted before billing'); } } }; }
   function load(file) {
     if (cache.has(file)) return cache.get(file);
-    const module = { exports: {} }; cache.set(file, module.exports);
+    const moduleRecord = { exports: {} }; cache.set(file, moduleRecord.exports);
     const source = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
     function resolve(name) {
       if (name === 'openai') return OpenAI;
@@ -25,8 +25,8 @@ function fixture({ plan = 'free', invalid = false, outage = false } = {}) {
       if (name.startsWith('@/') || name.startsWith('.')) return load((name.startsWith('@/') ? path.join(root,name.slice(2)) : path.resolve(path.dirname(file),name)) + (name.endsWith('.ts')?'':'.ts'));
       return require(name);
     }
-    new Function('require','module','exports',source)(resolve,module,module.exports);
-    cache.set(file,module.exports); return module.exports;
+    new Function('require','module','exports',source)(resolve,moduleRecord,moduleRecord.exports);
+    cache.set(file,moduleRecord.exports); return moduleRecord.exports;
   }
   return { calls, load };
 }
