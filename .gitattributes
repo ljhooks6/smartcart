@@ -3,3 +3,9 @@ supabase/migrations/20261011153040_beta_onboarding.sql text eol=lf
 docs/beta-onboarding/rollback-empty-only.sql text eol=lf
 
 supabase/migrations/*public_beta_access_and_agreements.sql text eol=lf
+
+# Preserve the reviewed release manifest's raw-byte hashes on Windows.
+supabase/migrations/20261205160000_transactional_pantry_inventory.sql text eol=lf
+supabase/migrations/20261205180000_cooking_and_prepared_batches.sql text eol=lf
+supabase/migrations/20261210210000_guard_legacy_week_completion.sql text eol=lf
+supabase/migrations/20261210214227_inventory_write_maintenance.sql text eol=lf

@@ -3,9 +3,9 @@ import type { PantryEntry } from "./pantry.ts";
 
 const storeName = "accounts";
 const channelName = "mealcaddie-inventory-changes-v1";
-// Old clients open version 1 explicitly. Keep the existing store and values,
-// but prevent those clients from writing after the upgrade.
-const databaseVersion = 2;
+// Older clients open their exact version. Preserve the store and fence out
+// the versions that do not check the maintenance state before device writes.
+const databaseVersion = 3;
 export type DeviceInventory = InventoryState & { recordedAt: number };
 const sevenDays = 7 * 86400000;
 export function deviceStockNeedsMeasurement(state: DeviceInventory) {

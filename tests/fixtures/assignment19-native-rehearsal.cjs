@@ -130,6 +130,8 @@ async function main(){
   ['20261205180000_cooking_and_prepared_batches.sql','fd0f58590986d897aad5e16df907d6c6c343e573bb9b1dc2a7ca8dad39fd5289'],
   ['20261210210000_guard_legacy_week_completion.sql'],
  ];
+ const encrypted=process.argv.includes('--encrypted');
+ if(encrypted)scopes.push(['20261210214227_inventory_write_maintenance.sql']);
  receipt.migrations={};
  for(const [file,expected] of scopes){
   const body=migration(file);
@@ -217,10 +219,13 @@ async function main(){
  // and the two cluster directories stay in this container's bounded tmpfs.
  sync(['exec',id,'/bin/sh','-ec',"mkdir /lab/recovery; initdb -D /lab/recovery/db -A trust --no-locale >/lab/recovery/init.log; pg_ctl -D /lab/recovery/db -l /lab/recovery/pg.log -o \"-c listen_addresses='' -k /lab/recovery\" -w start"]);
  query(roleSql,'/lab/recovery');
- sync(['exec',id,'pg_dump','-h','/lab','-Fc','-f','/lab/recovery.dump','postgres']);
- receipt.archiveSHA256=sync(['exec',id,'sha256sum','/lab/recovery.dump']).split(' ')[0];
  const restoreStarted=performance.now();
- sync(['exec',id,'pg_restore','-h','/lab/recovery','--exit-on-error','--single-transaction','-d','postgres','/lab/recovery.dump']);
+ if(encrypted)require('./assignment20-encrypted-recovery.cjs').restoreEncryptedFixture({docker,container:id,receipt});
+ else {
+  sync(['exec',id,'pg_dump','-h','/lab','-Fc','-f','/lab/recovery.dump','postgres']);
+  receipt.archiveSHA256=sync(['exec',id,'sha256sum','/lab/recovery.dump']).split(' ')[0];
+  sync(['exec',id,'pg_restore','-h','/lab/recovery','--exit-on-error','--single-transaction','-d','postgres','/lab/recovery.dump']);
+ }
  receipt.restoreWallMs=Math.round(performance.now()-restoreStarted);
  assert.equal(state('/lab/recovery'),recoveredState);
  receipt.stateSHA256=createHash('sha256').update(recoveredState).digest('hex');
@@ -230,6 +235,14 @@ async function main(){
  query(oldWeekSave,'/lab/recovery');
  assert.equal(query("select count(*) from weekly_menus where status='active_week';",'/lab/recovery'),'0');
  const n=revision('/lab/recovery'),q=balance('/lab/recovery');
+ if(encrypted){
+  query('update mealcaddie_private.inventory_release_control set paused=true;','/lab/recovery');
+  query(firstSQL,'/lab/recovery');
+  assert.throws(()=>query(sql(cmd(n,1),q,q+1),'/lab/recovery'),/temporarily paused/);
+  assert.equal(revision('/lab/recovery'),n);
+  query('update mealcaddie_private.inventory_release_control set paused=false;','/lab/recovery');
+  receipt.tests.maintenanceReceiptReplayAndResume='PASS';
+ }
  query(sql(cmd(n,1),q,q+1),'/lab/recovery');
  assert.equal(balance('/lab/recovery'),q+1);
  assert.equal(revision('/lab/recovery'),n+1);
