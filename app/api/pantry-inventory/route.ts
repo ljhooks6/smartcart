@@ -23,6 +23,7 @@ async function verifiedOwner(request: Request) {
 }
 
 function storageError(code?: string) {
+  if(code==="MC001") return reply({code:"maintenance",error:"Pantry updates are paused. Keep this confirmation to recover or retry after maintenance."},503);
   if (["PGRST202","42883"].includes(code ?? "")) return reply({code:"unavailable",error:"Purchase transfers are waiting for the inventory update. Your list and pantry are unchanged."},503);
   if (code==="42501") return reply({error:"Cloud Pantry requires eligible Plus access."},403);
   if (code==="40001" || code==="23505") return reply({code:"stale",error:"Stock changed or an item was already transferred. Refresh and review the current Pantry first."},409);

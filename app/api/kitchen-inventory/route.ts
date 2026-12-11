@@ -101,6 +101,7 @@ async function prepare(owner:string,session:string,ref:CookingReference) {
 }
 
 function storageError(code?:string) {
+  if(code==="MC001")return reply({code:"maintenance",error:"Cooking updates are paused. Keep this confirmation to recover or retry after maintenance."},503);
   if (code==="40001"||code==="23505") return reject("Stock or the cooking session changed. Reopen the latest Pantry and review the receipt.",409);
   if (["PGRST202","42883"].includes(code??"")) return reply({code:"unavailable",error:"Cooking records are waiting for the inventory update."},503);
   if (code==="42501") return reject("Cloud Kitchen inventory requires eligible Plus access.",403);

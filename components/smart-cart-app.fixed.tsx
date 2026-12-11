@@ -38,7 +38,7 @@ import { SmartCartPurchaseTransfer } from "./smart-cart-purchase-transfer";
 import { SmartCartKitchenRecords, type CookingSelection } from "./smart-cart-kitchen-records";
 import { useDeviceInventory } from "../hooks/use-device-inventory";
 import { commitDeviceInventory, readDeviceInventory, saveDeviceInventory } from "../lib/inventory-device";
-import { InventoryRequestFailure, requestCloudInventory, requestKitchenInventory } from "../lib/inventory-client";
+import { InventoryRequestFailure, requestCloudInventory, requestKitchenInventory, requireDeviceInventoryWrites } from "../lib/inventory-client";
 import { InventoryError, stockLabel, type InventoryCommand, type InventoryState } from "../lib/inventory-transactions";
 
 import { SmartCartAccountDialog } from "./smart-cart-account-dialog";
@@ -747,6 +747,8 @@ export function SmartCartApp() {
     if(savingDevicePantry || !device.state || device.needsConfirmation && !remeasureReady) return;
     setSavingDevicePantry(true);
     try {
+      await requireDeviceInventoryWrites(planOwner);
+      if(currentInventoryScope.current!==inventoryScope)return;
       const state=await saveDeviceInventory(planOwner,device.state.revision,pantryEntries);
       if(currentInventoryScope.current!==inventoryScope)return;
       device.adopt(state);
@@ -860,6 +862,11 @@ export function SmartCartApp() {
   });
 
   async function commitPurchase(command:InventoryCommand,recovering:boolean) {
+    if (inventoryMode==="device") {
+      const previous = recovering ? await readDeviceInventory(planOwner) : null;
+      if (!previous?.receipts.some(receipt=>receipt.id===command.id)) await requireDeviceInventoryWrites(planOwner);
+      if (currentInventoryScope.current!==inventoryScope) throw new Error("Recover this record in the original account.");
+    }
     const result=inventoryMode==="cloud"
       ? await requestCloudInventory(planOwner,command)
       : await commitDeviceInventory(planOwner,pantryEntries,command);
@@ -884,6 +891,7 @@ export function SmartCartApp() {
     const current=await readDeviceInventory(planOwner);
     const recorded=current?.receipts.find(item=>item.id===command.id);
     if(!recorded) {
+      await requireDeviceInventoryWrites(planOwner);
       if(command.kind==="cook")await requestKitchenInventory(planOwner,{action:"commit",command,token});
       else if(command.action==="eat"){
         const batch=current?.kitchen?.batches.find(item=>item.id===command.batch);

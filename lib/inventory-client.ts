@@ -7,6 +7,17 @@ export class InventoryRequestFailure extends Error {
   constructor(message: string, public readonly code?: string) { super(message); }
 }
 
+export async function requireDeviceInventoryWrites(owner:string) {
+  const response=await fetch("/api/inventory-release-state",{
+    headers:await getMealRequestHeaders(owner),cache:"no-store",
+  });
+  const result=await response.json();
+  if (!response.ok || result.paused !== false) {
+    throw new InventoryRequestFailure(result.error ?? "Pantry updates are paused. Your saved records are still available.",
+      result.paused === true ? "maintenance" : "unavailable");
+  }
+}
+
 export async function requestCloudInventory(owner: string, command?: InventoryCommand) {
   const response = await fetch("/api/pantry-inventory", {
     method:command ? "POST" : "GET",

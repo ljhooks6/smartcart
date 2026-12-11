@@ -10,7 +10,7 @@ function loader(mocks) {
   const cache=new Map();
   function load(file) {
     if(cache.has(file))return cache.get(file);
-    const module={exports:{}};
+    const moduleRecord={exports:{}};
     const source=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
     function resolve(name) {
       for(const [key,value] of Object.entries(mocks))if(name===key||name.endsWith('/'+key))return value;
@@ -18,7 +18,7 @@ function loader(mocks) {
       if(name.startsWith('@/')||name.startsWith('.'))return load((name.startsWith('@/')?path.join(root,name.slice(2)):path.resolve(path.dirname(file),name))+(name.endsWith('.ts')?'':'.ts'));
       return require(name);
     }
-    new Function('require','module','exports',source)(resolve,module,module.exports);cache.set(file,module.exports);return module.exports;
+    new Function('require','module','exports',source)(resolve,moduleRecord,moduleRecord.exports);cache.set(file,moduleRecord.exports);return moduleRecord.exports;
   }
   return load;
 }
