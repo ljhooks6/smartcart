@@ -1,7 +1,8 @@
 "use client";
 import { PANTRY_INGREDIENT_OPTIONS as pantryQuickSelectOptions } from "../lib/ingredient-catalog";
 import { DietarySafetySummary } from "./dietary-safety-summary";
-import { readHousehold, householdPlanDefaults } from "../lib/account-experience";
+import {weeklyHouseholdDefaults,reconcileHousehold,effectiveHouseholdDiet,weeklyPreferenceFields,type HouseholdBasis} from "../lib/household-continuity";
+import {useHouseholdSettings} from "../hooks/use-household-settings";
 import { dietForGeneration } from "../lib/dietary-request-value";
 
 import { getMealRequestHeaders } from "../lib/meal-request-headers";
@@ -11,7 +12,10 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import { signInMealCaddieEmail, signInMealCaddieGoogle } from "../lib/auth-redirect";
 import { PersonalizedWelcome } from "./account-personalization";
-import { MealCaddieLogo } from "./mealcaddie-logo";
+import { PlannerPanel, PlannerShell } from "./planner/planner-shell";
+import { TodaySummary } from "./planner/today-summary";
+import { SmartCartPantryEditor } from "./smart-cart-pantry-editor";
+import { plannerHref, readPlannerView, type PlannerView } from "../lib/planner-view";
 import { SmartCartGenerationProgress } from "./smart-cart-generation-progress";
 import { useGenerationJob } from "../hooks/use-generation-job";
 import type { GenerationJob } from "../lib/generation-request";
@@ -30,11 +34,21 @@ import { recoverWeekDraft, weekDraftKey, weekSnapshot, saveErrorMessage } from "
 import { SmartCartCookSections } from "./smart-cart-cook-sections";
 import { SmartCartFeedback } from "./smart-cart-feedback";
 import { SmartCartGrocerySidebar } from "./smart-cart-grocery-sidebar";
-import { SmartCartHeroHeader } from "./smart-cart-hero-header";
+import { SmartCartPurchaseTransfer } from "./smart-cart-purchase-transfer";
+import { SmartCartKitchenRecords, type CookingSelection } from "./smart-cart-kitchen-records";
+import { useDeviceInventory } from "../hooks/use-device-inventory";
+import { commitDeviceInventory, readDeviceInventory, saveDeviceInventory } from "../lib/inventory-device";
+import { InventoryRequestFailure, requestCloudInventory, requestKitchenInventory, requireDeviceInventoryWrites } from "../lib/inventory-client";
+import { InventoryError, stockLabel, type InventoryCommand, type InventoryState } from "../lib/inventory-transactions";
+
 import { SmartCartAccountDialog } from "./smart-cart-account-dialog";
 import { SmartCartScheduleDialog } from "./smart-cart-schedule-dialog";
-import { bindNewMealOwner, mealsForOwner, assignCookingDay, normalizeCookingDay, setCookingDay, replaceScheduledRecipe, type CookingDay } from "../lib/meal-schedule";
-import { replacementIngredientItems } from "../lib/recipe-ingredients";
+import { bindNewMealOwner, mealsForOwner, assignCookingDay, normalizeCookingDay, setCookingDay, replaceScheduledRecipe, sortScheduledMeals, type CookingDay } from "../lib/meal-schedule";
+import { getRecipeSourceKey, mealVersionKey, recipeSourceFields, replacementIngredientItems, type RecipeSourceMetadata } from "../lib/recipe-ingredients";
+import { cookMethodIds } from "../lib/cook-capability";
+import { formatQuantity, parseIngredient } from "../lib/ingredient-quantity";
+import { useFreeActivePantry } from "../hooks/use-free-active-pantry";
+import { fitPantryPlan } from "../lib/pantry-plan-quantities";
 import { SmartCartWelcome } from "./smart-cart-welcome";
 import { SmartCartLibrarySections } from "./smart-cart-library-sections";
 import { SmartCartMealSections } from "./smart-cart-meal-sections";
@@ -72,7 +86,7 @@ type IngredientItem = {
   skipped?: boolean;
 };
 
-type MealPlanItem = {
+type MealPlanItem = RecipeSourceMetadata & {
   dbId?: number | string;
   user_id: string;
   day: string;
@@ -101,30 +115,36 @@ type GenerateListResponse = {
   estimated_total_cost: number;
   budget_summary: string;
   upgrade_available: boolean;
-  desserts: Array<{
+  desserts: Array<RecipeSourceMetadata & {
     title: string;
     description: string;
     ingredients: IngredientItem[];
     imageUrl?: string;
+    servings?: number;
+    dietaryRestrictions?: string;
   }>;
 };
 
-type ReplaceMealResponse = {
+type ReplaceMealResponse = RecipeSourceMetadata & {
   title: string;
   description: string;
   prepTime: number;
   ingredients: string[];
+  servings?: number;
+  dietaryRestrictions?: string;
 };
 
-type ReplaceDessertResponse = {
+type ReplaceDessertResponse = RecipeSourceMetadata & {
   title: string;
   description: string;
   ingredients: IngredientItem[];
   imageUrl?: string;
+  servings?: number;
+  dietaryRestrictions?: string;
 };
 
 type ToastTone = "success" | "error" | "info";
-type MobileTab = "week" | "plan" | "meals" | "shop" | "cook" | "vault";
+
 type ActionGuidancePreferences = {
   skipPermanentDeleteConfirm: boolean;
   skipRemoveFromMenuConfirm: boolean;
@@ -206,145 +226,6 @@ const equipmentOptions = [
 
 
 const SMART_CART_WAITLIST_ENDPOINT = "https://formspree.io/f/mqegdoly";
-const mobileTabs: Array<{
-  id: MobileTab;
-  label: string;
-  shortLabel: string;
-  eyebrow: string;
-  description: string;
-  accentClass: string;
-  badgeClass: string;
-  panelClass: string;
-  shellClass: string;
-  headerClass: string;
-  statusClass: string;
-}> = [
-  {
-    id: "plan",
-    label: "Plan",
-    shortLabel: "Plan",
-    eyebrow: "Planner",
-    description: "Set the week up once around budget, pantry, time, and taste.",
-    accentClass: "text-orange-700",
-    badgeClass: "bg-orange-100 text-orange-700",
-    panelClass: "border-orange-200 bg-[#fff7eb]",
-    shellClass: "border-orange-200/80 bg-[#fff7eb]/95",
-    headerClass: "border-orange-200 bg-gradient-to-r from-orange-100 via-amber-50 to-white",
-    statusClass: "bg-white text-orange-700 shadow-sm",
-  },
-  {
-    id: "meals",
-    label: "Meals",
-    shortLabel: "Meals",
-    eyebrow: "Dinner flow",
-    description: "Review breakfast, lunch, dinner, Sweet Treats, and swaps.",
-    accentClass: "text-berry",
-    badgeClass: "bg-rose-100 text-berry",
-    panelClass: "border-rose-200 bg-[#fff8fb]",
-    shellClass: "border-rose-200/80 bg-[#fff8fb]/95",
-    headerClass: "border-rose-200 bg-gradient-to-r from-rose-100 via-pink-50 to-white",
-    statusClass: "bg-white text-berry shadow-sm",
-  },
-  {
-    id: "shop",
-    label: "Shop",
-    shortLabel: "Shop",
-    eyebrow: "Grocery run",
-    description: "Use the shopping list, budget progress, and pantry checks together.",
-    accentClass: "text-emerald-700",
-    badgeClass: "bg-emerald-100 text-emerald-700",
-    panelClass: "border-emerald-200 bg-[#f4fbf7]",
-    shellClass: "border-emerald-200/80 bg-[#f4fbf7]/95",
-    headerClass: "border-emerald-200 bg-gradient-to-r from-emerald-100 via-green-50 to-white",
-    statusClass: "bg-white text-emerald-700 shadow-sm",
-  },
-  {
-    id: "cook",
-    label: "Cook",
-    shortLabel: "Cook",
-    eyebrow: "Ready to cook",
-    description: "Keep this week's meals handy and clear cooked items safely.",
-    accentClass: "text-pine",
-    badgeClass: "bg-amber-100 text-pine",
-    panelClass: "border-amber-200 bg-[#f8f4ec]",
-    shellClass: "border-amber-200/80 bg-[#f8f4ec]/95",
-    headerClass: "border-amber-200 bg-gradient-to-r from-amber-100 via-orange-50 to-white",
-    statusClass: "bg-white text-pine shadow-sm",
-  },
-  {
-    id: "vault",
-    label: "Vault",
-    shortLabel: "Vault",
-    eyebrow: "Saved library",
-    description: "Save favorites, sync your week, and track what is coming next.",
-    accentClass: "text-amber-800",
-    badgeClass: "bg-amber-100 text-amber-800",
-    panelClass: "border-amber-200 bg-[#f7f1e7]",
-    shellClass: "border-amber-200/80 bg-[#f7f1e7]/95",
-    headerClass: "border-amber-200 bg-gradient-to-r from-amber-100 via-yellow-50 to-white",
-    statusClass: "bg-white text-amber-800 shadow-sm",
-  },
-  {
-    id: "week", label: "Your Week", shortLabel: "Week", eyebrow: "Weekly overview",
-    description: "Your meals, shopping progress, and next step in one place.",
-    accentClass: "text-pine", badgeClass: "bg-green-100 text-pine",
-    panelClass: "border-pine/20 bg-[#fffdf8]", shellClass: "border-pine/20 bg-[#fffdf8]/95",
-    headerClass: "border-pine/20 bg-white", statusClass: "bg-white text-pine shadow-sm",
-  },
-];
-
-function MobileTabIcon({
-  tab,
-  className = "h-4 w-4",
-}: {
-  tab: MobileTab;
-  className?: string;
-}) {
-  if (tab === "plan" || tab === "week") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path
-          d="M8 5.5h8M8 9.5h8M8 13.5h5M7 4h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm0 0v2.5"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          strokeWidth="1.8"
-        />
-      </svg>
-    );
-  }
-
-  if (tab === "meals") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path d="M7 4v7M10 4v7M7 8h3M15 4v16M19 4v7c0 1.657-1.343 3-3 3h-1" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-
-  if (tab === "shop") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path d="M4.5 7h15l-1.5 8.5H7L4.5 7Zm0 0-.6-2.5H2.5M9 19a.75.75 0 1 1-1.5 0A.75.75 0 0 1 9 19Zm8 0a.75.75 0 1 1-1.5 0A.75.75 0 0 1 17 19Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-
-  if (tab === "cook") {
-    return (
-      <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-        <path d="M6 8h12M8 12h8M10 16h4M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg aria-hidden="true" className={className} fill="none" viewBox="0 0 24 24">
-      <path d="M12 4.5 6 7.5v4.8c0 3.4 2.16 6.58 6 7.7 3.84-1.12 6-4.3 6-7.7V7.5l-6-3Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" />
-    </svg>
-  );
-}
-
 const safeTrim = (val: any) => (typeof val === "string" ? val.trim() : "");
 
 function formatCurrency(value: number) {
@@ -430,13 +311,16 @@ export function SmartCartApp() {
   const [user, setUser] = useState<User | null>(null);
   const planOwner = user?.id || "guest";
   const planningKey = `mealcaddie-planning-v1:${planOwner}`;
-  const [planning, setPlanning] = useState<{ owner: string; form: FormState; step: number; returning: boolean } | null>(null);
+  const household=useHouseholdSettings(user?.id);
+  type PlanningState={owner:string;form:FormState;step:number;returning:boolean;householdBasis?:HouseholdBasis;householdRevision?:string;weeklyOverrides?:string[];originalUnreadableDiet?:unknown;settingsNotice?:string};
+  const [planning, setPlanning] = useState<PlanningState | null>(null);
   const ownedPlanning = planning?.owner === planOwner ? planning : null;
-  const formState = ownedPlanning?.form ?? initialFormState;
+  const weeklyForm = ownedPlanning?.form ?? initialFormState;
+  const formState = {...weeklyForm,diet:household.snapshot ? effectiveHouseholdDiet(weeklyForm.diet,household.snapshot) : weeklyForm.diet};
 
   function setFormState(update: FormState | ((current: FormState) => FormState)) {
     setPlanning(current => current?.owner === planOwner
-      ? { ...current, form: typeof update === "function" ? update(current.form) : update }
+      ? (()=>{const form=typeof update === "function" ? update(current.form) : update;const changed=weeklyPreferenceFields.filter(key=>JSON.stringify(form[key])!==JSON.stringify(current.form[key]));return {...current,form,weeklyOverrides:[...new Set([...(current.weeklyOverrides??[]),...changed])]};})()
       : current);
   }
 
@@ -471,7 +355,7 @@ export function SmartCartApp() {
   generationInFlight.current = isLoading;
   const [generatedPlan, setGeneratedPlan] =
     useState<GenerateListResponse | null>(null);
-  const [pantrySnapshot,setPantrySnapshot]=useState<{owner:string;ready:boolean;entries:PantryEntry[]}>({owner:"",ready:false,entries:[]});
+  const [pantrySnapshot,setPantrySnapshot]=useState<{owner:string;ready:boolean;entries:PantryEntry[];cloud?:boolean}>({owner:"",ready:false,entries:[]});
   const [pantryCloudReady,setPantryCloudReady]=useState(false);
   const [fullyStocked, setFullyStocked] = useState<Set<string>>(new Set());
   const [runningLow, setRunningLow] = useState<Set<string>>(new Set());
@@ -484,27 +368,30 @@ export function SmartCartApp() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastTone, setToastTone] = useState<ToastTone>("info");
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>(null);
+  const confirmPending=useRef(false);
+  const [confirmBusy,setConfirmBusy]=useState(false);
   const [confirmDontShowAgain, setConfirmDontShowAgain] = useState(false);
   const [storedWeeklyMenu, setWeeklyMenu] = useState<MealPlanItem[]>([]);
   const [storedDesserts, setSavedDesserts] = useState<MealPlanItem[]>([]);
   const [storedArchivedMeals, setArchivedMeals] = useState<MealPlanItem[]>([]);
   const currentOwner=user?.id??"";
-  const weeklyMenu=useMemo(()=>mealsForOwner(storedWeeklyMenu,currentOwner),[storedWeeklyMenu,currentOwner]);
-  const savedDesserts=useMemo(()=>mealsForOwner(storedDesserts,currentOwner),[storedDesserts,currentOwner]);
+  const ownedWeeklyMenu=useMemo(()=>mealsForOwner(storedWeeklyMenu,currentOwner),[storedWeeklyMenu,currentOwner]);
+  const ownedDesserts=useMemo(()=>mealsForOwner(storedDesserts,currentOwner),[storedDesserts,currentOwner]);
   const archivedMeals=useMemo(()=>mealsForOwner(storedArchivedMeals,currentOwner),[storedArchivedMeals,currentOwner]);
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [replacingMealKey, setReplacingMealKey] = useState<string | null>(null);
   const [replacingDessertKey, setReplacingDessertKey] = useState<string | null>(null);
+  const replacementInFlight = useRef(new Set<string>());
   const [rejectedHistory, setRejectedHistory] = useState<{ owner: string; entries: RejectedMealEntry[] }>({ owner: "", entries: [] });
   const [expandedDetailCards, setExpandedDetailCards] = useState<Set<string>>(
     new Set(),
   );
   const [hasLoadedGeneratedPlan, setHasLoadedGeneratedPlan] = useState(false);
-  const [activeMobileTab, setActiveMobileTab] = useState<MobileTab>("week");
+  const [activeView, setActiveView] = useState<PlannerView>("week");
   const [isAccountOpen, setIsAccountOpen] = useState(false);
   const [mealToSchedule, setMealToSchedule] = useState<{ meal: MealPlanItem; fromVault: boolean;editing?:boolean } | null>(null);
   useEffect(() => { setMealToSchedule(null); }, [user?.id]);
-  const mobileScrollPositions = useRef<Partial<Record<MobileTab, number>>>({});
+
   const [isStoreMode, setIsStoreMode] = useState(false);
   const [cookedHistory, setCookedHistory] = useState<{ key: string; entries: Array<{ name: string; cookedAt: string }> }>({ key: "", entries: [] });
   const [mealUndo, setMealUndo] = useState<{
@@ -646,7 +533,7 @@ export function SmartCartApp() {
         setHasResolvedAuthSession(true);
         if (event === "SIGNED_OUT" || currentUserId.current !== nextUser?.id) {
           setHasContinuedAsGuest(false);
-          setActiveMobileTab("week");
+          setActiveView(readPlannerView(window.location.search));
         }
         void loadMembershipProfile(nextUser);
       }
@@ -700,27 +587,24 @@ export function SmartCartApp() {
   }, [actionGuidance]);
 
   useEffect(() => {
-    if (!hasResolvedAuthSession) return;
-    const stored = loadStoredJson<{ owner: string; form: Partial<FormState>; step: number }>(planningKey);
-    const hasDraft = stored?.owner === planOwner && !!stored.form;
-    const preferences = readHousehold(user?.user_metadata);
-    const defaults = preferences.complete ? householdPlanDefaults(preferences) : {};
-    const form = { ...initialFormState, ...defaults, ...(hasDraft ? stored.form : {}),
-      pantryItems: "", includeBreakfast: false, includeLunch: false };
-    setPlanning(current => current?.owner === planOwner ? current : {
-      owner: planOwner, form, step: hasDraft && Number.isInteger(stored.step) ? Math.min(5, Math.max(0, stored.step)) : 0,
-      returning: hasDraft || preferences.complete,
+    if (!hasResolvedAuthSession || !household.snapshot) return;
+    const snapshot=household.snapshot;
+    const stored=loadStoredJson<PlanningState>(planningKey);
+    setPlanning(current=>{
+      const source=current?.owner===planOwner?current:stored?.owner===planOwner?stored:null;
+      if(source?.householdRevision===snapshot.revision&&current?.owner===planOwner)return current;
+      const form=source?reconcileHousehold({...initialFormState,...source.form},snapshot,source.householdBasis,source.weeklyOverrides):{...initialFormState,...(snapshot.preferences.complete?weeklyHouseholdDefaults(snapshot.preferences):{})};
+      return {owner:planOwner,form:{...form,pantryItems:"",includeBreakfast:false,includeLunch:false},step:source&&Number.isInteger(source.step)?Math.min(5,Math.max(0,source.step)):0,returning:!!source||snapshot.preferences.complete,householdBasis:snapshot.preferences,householdRevision:snapshot.revision,weeklyOverrides:Array.isArray(source?.weeklyOverrides)?source.weeklyOverrides.filter(key=>typeof key==="string"):[],originalUnreadableDiet:source?.originalUnreadableDiet??(source?.form&&typeof source.form.diet!=="string"?source.form.diet:undefined),settingsNotice:snapshot.malformed?"Saved kitchen settings need review. Your original data and weekly draft are preserved.":source?"Current kitchen restrictions are included below. Deliberate weekly choices are kept; unchanged inherited defaults follow your kitchen settings. Saved meals are unchanged.":""};
     });
-    if (user) {
-      try {
-        const handoffKey = `mealcaddie-household-ready:${user.id}`;
-        if (sessionStorage.getItem(handoffKey) === "yes") {
-          sessionStorage.removeItem(handoffKey);
-          setActiveMobileTab("plan");
-        }
-      } catch { /* Planning remains available without session storage. */ }
-    }
-  }, [hasResolvedAuthSession, planOwner, planningKey, user]);
+    if (user) try {
+      const key = `mealcaddie-household-ready:${user.id}`;
+      if (sessionStorage.getItem(key) === "yes") {
+        sessionStorage.removeItem(key);
+        window.history.replaceState(null, "", plannerHref("plan", window.location.search));
+        setActiveView("plan");
+      }
+    } catch { /* Review and server checks do not depend on storage. */ }
+  },[hasResolvedAuthSession,planOwner,planningKey,user,household.snapshot]);
 
   useEffect(() => {
     if (ownedPlanning) saveStoredJson(planningKey, {
@@ -742,8 +626,8 @@ export function SmartCartApp() {
   }, [hasResolvedAuthSession, user]);
 
   useEffect(() => {
-    if (hasResolvedAuthSession && !user && guestStorageReady) saveStoredJson(SMART_CART_WEEKLY_MENU_STORAGE_KEY, weeklyMenu);
-  }, [hasResolvedAuthSession, user, guestStorageReady, weeklyMenu]);
+    if (hasResolvedAuthSession && !user && guestStorageReady) saveStoredJson(SMART_CART_WEEKLY_MENU_STORAGE_KEY, ownedWeeklyMenu);
+  }, [hasResolvedAuthSession, user, guestStorageReady, ownedWeeklyMenu]);
 
   useEffect(() => {
     if (!hasResolvedAuthSession || user) return;
@@ -761,8 +645,8 @@ export function SmartCartApp() {
   }, [hasResolvedAuthSession, user]);
 
   useEffect(() => {
-    if (hasResolvedAuthSession && !user && guestStorageReady) saveStoredJson(SMART_CART_SAVED_DESSERTS_STORAGE_KEY, savedDesserts);
-  }, [hasResolvedAuthSession, user, guestStorageReady, savedDesserts]);
+    if (hasResolvedAuthSession && !user && guestStorageReady) saveStoredJson(SMART_CART_SAVED_DESSERTS_STORAGE_KEY, ownedDesserts);
+  }, [hasResolvedAuthSession, user, guestStorageReady, ownedDesserts]);
 
   useEffect(() => {
     if (!hasResolvedAuthSession) return;
@@ -795,21 +679,99 @@ export function SmartCartApp() {
 
 
 
-  useEffect(() => {
-    if (typeof window === "undefined" || window.innerWidth >= 768) {
-      return;
-    }
-
-    window.scrollTo({ top: mobileScrollPositions.current[activeMobileTab] ?? 0, behavior: "instant" });
-  }, [activeMobileTab]);
-
-  const pantryEntries=useMemo(()=>pantrySnapshot.owner===planOwner&&pantrySnapshot.ready?normalizePantry([...Array.from(fullyStocked,name=>({name,status:"stocked"})),...Array.from(runningLow,name=>({name,status:"low"})),...Array.from(restock,name=>({name,status:"restock"})),...formState.pantryItems.split(",").map(v=>v.trim()).filter(Boolean),...pantrySnapshot.entries]):[],[pantrySnapshot,planOwner,fullyStocked,runningLow,restock,formState.pantryItems]);
+  const pantryEntries=useMemo(()=>pantrySnapshot.owner===planOwner&&pantrySnapshot.cloud===canPersistPantryMemory&&pantrySnapshot.ready?normalizePantry([...Array.from(fullyStocked,name=>({name,status:"stocked"})),...Array.from(runningLow,name=>({name,status:"low"})),...Array.from(restock,name=>({name,status:"restock"})),...formState.pantryItems.split(",").map(v=>v.trim()).filter(Boolean),...pantrySnapshot.entries]):[],[pantrySnapshot,planOwner,canPersistPantryMemory,fullyStocked,runningLow,restock,formState.pantryItems]);
   const combinedPantryItems=useMemo(()=>formState.mealSourceMode === "pantry-only" ? generationPantryNames(pantryEntries) : pantryNames(pantryEntries),[pantryEntries,formState.mealSourceMode]);
   const pantryPayload=useMemo(()=>pantryCloudPayload(pantryEntries),[pantryEntries]);
-  function changePantryEntries(entries:PantryEntry[]){
-    setPantrySnapshot({owner:planOwner,ready:true,entries:normalizePantry(entries)});
+  const [cloudInventory,setCloudInventory]=useState<{owner:string;inventory:InventoryState}|null>(null);
+  const [inventoryNotice,setInventoryNotice]=useState<{owner:string;text:string}|null>(null);
+  const [olderPantryDraft,setOlderPantryDraft]=useState<{owner:string;entries:PantryEntry[]}|null>(null);
+  const [savingDevicePantry,setSavingDevicePantry]=useState(false);
+  const [remeasuring,setRemeasuring]=useState<{owner:string;revision:number}|null>(null);
+  const inventoryMode=canPersistPantryMemory ? "cloud" : "device";
+  const cloud=canPersistPantryMemory && cloudInventory?.owner===planOwner ? cloudInventory.inventory : null;
+  const device=useDeviceInventory(planOwner,Boolean(user)&&!isProfileLoading&&!canPersistPantryMemory);
+  const inventory=cloud ?? device.state;
+  const [cookingReview,setCookingReview]=useState<{scope:string;selection:CookingSelection}|null>(null);
+  const completedOccurrences=inventory?.kitchen?.completed;
+  const weeklyMenu=useMemo(()=>ownedWeeklyMenu.filter(meal=>!meal.occurrenceId||!completedOccurrences?.includes(meal.occurrenceId)),[ownedWeeklyMenu,completedOccurrences]);
+  const savedDesserts=useMemo(()=>ownedDesserts.filter(meal=>!meal.occurrenceId||!completedOccurrences?.includes(meal.occurrenceId)),[ownedDesserts,completedOccurrences]);
+  const remeasureReady=device.state && remeasuring?.owner===planOwner && remeasuring.revision===device.state.revision;
+  const inventoryScope=`${planOwner}:${inventoryMode}`;
+  const currentInventoryScope=useRef(inventoryScope);
+  currentInventoryScope.current=inventoryScope;
+  const pantryDirty=Boolean(inventory && weekSnapshot([],[],pantryPayload)!==weekSnapshot([],[],pantryCloudPayload(normalizePantry(inventory.entries))));
+  const pantryBatches=[...weeklyMenu,...savedDesserts,...(generatedPlan?.meals??[]),...(generatedPlan?.desserts??[])].flatMap(meal=>
+    meal.recipeMode==="pantry-only"&&meal.pantryBatchId?[meal.pantryBatchId]:[]);
+  const freeActivePantry=useFreeActivePantry(planOwner,Boolean(user)&&!isProfileLoading&&!canPersistPantryMemory,pantryBatches);
+  const pantryNeedsConfirmation=device.state ? device.needsConfirmation : Boolean(freeActivePantry.recovered);
+  const pantryForCooking=pantryNeedsConfirmation ? undefined : pantryEntries;
+  const measuredMealKeys=useMemo(()=>{
+    if (!pantryForCooking) return new Set<string>();
+    const meals=[...weeklyMenu,...savedDesserts].filter(meal=>meal.recipeMode==="pantry-only"&&meal.ingredients?.length)
+      .map(meal=>({...meal,ingredients:meal.ingredients!}));
+    return new Set(fitPantryPlan(sortScheduledMeals(meals),[],{pantryInventory:pantryForCooking,
+      combinedPantryItems:generationPantryNames(pantryForCooking).join(", ")}).meals.map(mealVersionKey));
+  },[weeklyMenu,savedDesserts,pantryForCooking]);
+  function applyPantryEntries(entries:PantryEntry[]){
+    const next=normalizePantry(entries);
+    setPantrySnapshot({owner:planOwner,ready:true,entries:next,cloud:canPersistPantryMemory});
     setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
     setFormState(current=>({...current,pantryItems:""}));
+  }
+  function changePantryEntries(entries:PantryEntry[]){
+    freeActivePantry.edit(pantryEntries,normalizePantry(entries));
+    applyPantryEntries(entries);
+  }
+  function applyCloudStock(state: InventoryState) {
+    setCloudInventory({owner:planOwner,inventory:state});
+    applyPantryEntries(state.entries);
+    setSavedSnapshot(previous=>{
+      if(!previous) return previous;
+      const snapshot=JSON.parse(previous) as {dinners:unknown[];desserts:unknown[]};
+      const active=(items:unknown[])=>items.filter(item=>!item||typeof item!=="object"||!("occurrenceId" in item)||!state.kitchen?.completed.includes(String(item.occurrenceId)));
+      return weekSnapshot(active(snapshot.dinners),active(snapshot.desserts),pantryCloudPayload(normalizePantry(state.entries)));
+    });
+  }
+  async function refreshInventory() {
+    if(inventoryMode==="device"){await device.refresh();return;}
+    const state=await requestCloudInventory(planOwner);
+    if(currentInventoryScope.current!==inventoryScope)return;
+    if(pantryDirty) {
+      const backup={owner:planOwner,entries:pantryEntries};
+      if(!saveStoredJson(`${weekDraftKey(planOwner)}:pantry-review`,backup))throw new Error("Could not keep your unsaved pantry changes.");
+      setOlderPantryDraft(backup);
+    }
+    applyCloudStock(state);
+  }
+  async function saveFreePantry() {
+    if(savingDevicePantry || !device.state || device.needsConfirmation && !remeasureReady) return;
+    setSavingDevicePantry(true);
+    try {
+      await requireDeviceInventoryWrites(planOwner);
+      if(currentInventoryScope.current!==inventoryScope)return;
+      const state=await saveDeviceInventory(planOwner,device.state.revision,pantryEntries);
+      if(currentInventoryScope.current!==inventoryScope)return;
+      device.adopt(state);
+      setRemeasuring(null);
+      setInventoryNotice({owner:planOwner,text:"Your measured pantry was saved on this device."});
+    } catch(error) {
+      if(currentInventoryScope.current===inventoryScope)setInventoryNotice({owner:planOwner,text:saveErrorMessage(error)});
+    } finally {setSavingDevicePantry(false);}
+  }
+  function reviewDevicePantry() {
+    if(!device.state)return;
+    if(pantryDirty && pantryEntries.length) {
+      const backup={owner:planOwner,entries:pantryEntries};
+      setOlderPantryDraft(backup);
+      saveStoredJson(`${weekDraftKey(planOwner)}:pantry-review`,backup);
+    }
+    if (device.measuredExpired) {
+      applyPantryEntries([]);
+      setRemeasuring({owner:planOwner,revision:device.state.revision});
+    } else {
+      applyPantryEntries(device.state.entries);
+      device.confirm();
+    }
   }
 
   const currentSnapshot = weekSnapshot(weeklyMenu, savedDesserts, canPersistPantryMemory ? pantryPayload : null);
@@ -822,6 +784,7 @@ export function SmartCartApp() {
     const stored = saveStoredJson(weekDraftKey(user.id), {
       userId: user.id, dinners: weeklyMenu, desserts: savedDesserts,
       pantry: canPersistPantryMemory ? combinedPantryItems : [], pantryEntries:canPersistPantryMemory?pantryPayload:[],dirty,
+      pantryRevision:cloud?.revision,
     });
     setLocalSaveFailed(!stored);
     if (saveStatus !== "saving" && saveStatus !== "error") {
@@ -830,7 +793,12 @@ export function SmartCartApp() {
         ? stored ? "Changes saved on this computer. Save to sync them across devices." : "This browser could not keep a draft. Save to cloud before leaving."
         : canPersistPantryMemory ? "Your week and pantry are saved to cloud." : "Your week is saved to cloud. Pantry memory is a Plus feature.");
     }
-  }, [user?.id, loadedCloudUser, recoveredDraftUser, currentSnapshot, savedSnapshot, weeklyMenu, savedDesserts, canPersistPantryMemory, combinedPantryItems,pantryPayload, saveStatus]);
+  }, [user?.id, loadedCloudUser, recoveredDraftUser, currentSnapshot, savedSnapshot, weeklyMenu, savedDesserts, canPersistPantryMemory, combinedPantryItems,pantryPayload, saveStatus,cloud?.revision]);
+
+  useEffect(() => {
+    setArchivedMeals([]);
+    setVaultLoadError(null);
+  }, [user?.id]);
 
   useEffect(() => {
     setLoadedCloudUser(null);
@@ -838,9 +806,7 @@ export function SmartCartApp() {
     setSavedSnapshot(null);
     setSaveStatus("idle");
     setCloudSyncMessage("");
-    setArchivedMeals([]);
     setMealToSchedule(null);
-    setVaultLoadError(null);
     setPantrySnapshot({owner:user?.id||"guest",ready:false,entries:[]});setPantryCloudReady(false);
     setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
     if (user?.id) {
@@ -848,15 +814,15 @@ export function SmartCartApp() {
       setWeeklyMenu([]);
       setSavedDesserts([]);
     }
-  }, [user?.id]);
+  }, [user?.id, canPersistPantryMemory]);
 
   useEffect(()=>{
     if(!hasResolvedAuthSession||isProfileLoading)return;
     const restored=canPersistPantryMemory?readOwnedPantry(loadStoredJson(pantryStorageKey(planOwner)),planOwner):[];
-    setPantrySnapshot(current=>current.owner===planOwner&&current.ready?current:{owner:planOwner,ready:true,entries:restored});
+    setPantrySnapshot(current=>current.owner===planOwner&&current.cloud===canPersistPantryMemory&&current.ready?current:{owner:planOwner,ready:true,entries:restored,cloud:canPersistPantryMemory});
   },[planOwner,canPersistPantryMemory,hasResolvedAuthSession,isProfileLoading]);
   useEffect(()=>{
-    if(pantrySnapshot.owner===planOwner&&pantrySnapshot.ready&&canPersistPantryMemory)saveStoredJson(pantryStorageKey(planOwner),{owner:planOwner,entries:pantrySnapshot.entries});
+    if(pantrySnapshot.owner===planOwner&&pantrySnapshot.ready&&pantrySnapshot.cloud&&canPersistPantryMemory)saveStoredJson(pantryStorageKey(planOwner),{owner:planOwner,entries:pantrySnapshot.entries});
   },[pantrySnapshot,planOwner,canPersistPantryMemory]);
   const shoppingRequirementsReady = hasResolvedAuthSession && (user
     ? loadedCloudUser === user.id || recoveredDraftUser === user.id
@@ -870,16 +836,12 @@ export function SmartCartApp() {
     displayGroceriesByCategory,
     handleAddCustomItem,
     handleCopyShoppingList,
-    isGroceryOpen,
-    newCustomItem,
     resetGroceryState,
     restoredItems,
     setCustomItemChecked,
-    setGroceryOpen,
-    setNewCustomItem,
     skippedGroceriesByCategory,
     toggleCheckedItem,
-    totalCost,hasUnknownPrices,pantryRequirements,
+    totalCost,hasUnknownPrices,pantryRequirements,purchaseCandidates,completePurchase,
     removeCustomItem,
     removeGroceryItem,
     removeRestoredItem,
@@ -891,13 +853,60 @@ export function SmartCartApp() {
     requirementsReady: shoppingRequirementsReady,
     formatCurrency,
     fullyStocked,
-    pantryItems: [],pantryEntries,
+    pantryItems: [],pantryEntries:pantryForCooking ?? [],
     onCopyError: (message) => setRequestError(message),
     restock,
     runningLow,
     savedDesserts: shoppingRequirementsReady ? savedDesserts : [],
     weeklyMenu: shoppingRequirementsReady ? weeklyMenu : [],
   });
+
+  async function commitPurchase(command:InventoryCommand,recovering:boolean) {
+    if (inventoryMode==="device") {
+      const previous = recovering ? await readDeviceInventory(planOwner) : null;
+      if (!previous?.receipts.some(receipt=>receipt.id===command.id)) await requireDeviceInventoryWrites(planOwner);
+      if (currentInventoryScope.current!==inventoryScope) throw new Error("Recover this record in the original account.");
+    }
+    const result=inventoryMode==="cloud"
+      ? await requestCloudInventory(planOwner,command)
+      : await commitDeviceInventory(planOwner,pantryEntries,command);
+    if (currentInventoryScope.current!==inventoryScope || !result.receipt)
+      throw new Error("Reopen the confirmation to recover its result.");
+    if ("recordedAt" in result && typeof result.recordedAt==="number") {
+      const confirmed=!recovering || !device.needsConfirmation && Boolean(device.state);
+      device.adopt({...result,recordedAt:result.recordedAt},confirmed);
+      if(confirmed)changePantryEntries(result.entries);
+    } else applyCloudStock(result);
+    if (command.kind==="purchase") completePurchase(command.lines.map(line=>line.source));
+    return result.receipt;
+  }
+
+  async function commitKitchen(command:Extract<InventoryCommand,{kind:"cook"|"leftover"}>,token?:string,recovering=false) {
+    if(inventoryMode==="cloud"){
+      const result=await requestKitchenInventory(planOwner,{action:"commit",command,token});
+      if(currentInventoryScope.current!==inventoryScope||!result.receipt)throw new Error("Recover this record in the original account.");
+      applyCloudStock(result);
+      return result.receipt;
+    }
+    const current=await readDeviceInventory(planOwner);
+    const recorded=current?.receipts.find(item=>item.id===command.id);
+    if(!recorded) {
+      await requireDeviceInventoryWrites(planOwner);
+      if(command.kind==="cook")await requestKitchenInventory(planOwner,{action:"commit",command,token});
+      else if(command.action==="eat"){
+        const batch=current?.kitchen?.batches.find(item=>item.id===command.batch);
+        if(!batch)throw new InventoryError("This prepared batch could not be found on this device.");
+        await requestKitchenInventory(planOwner,{action:"check-batch",batch});
+      } else await getMealRequestHeaders(planOwner);
+    }
+    if(currentInventoryScope.current!==inventoryScope)throw new Error("Recover this record in the original account.");
+    const result=await commitDeviceInventory(planOwner,pantryEntries,command);
+    if(currentInventoryScope.current!==inventoryScope)throw new Error("Recover this record in the original account.");
+    const confirmed=command.kind==="cook"&&!recovering || Boolean(device.state&&!device.needsConfirmation);
+    device.adopt(result,confirmed);
+    if(confirmed)changePantryEntries(result.entries);
+    return result.receipt;
+  }
 
   const {
     activeRecipe,
@@ -915,10 +924,36 @@ export function SmartCartApp() {
     diet: formState.diet,
     avoidIngredients: formState.avoidIngredients,
     availableEquipment: formState.availableEquipment,
+    pantryEntries: pantryForCooking ?? [],
   });
 
+  function openCookingReview() {
+    if (!user || !activeRecipe || !activeRecipeMeal) return;
+    const fields = recipeSourceFields(activeRecipeMeal);
+    const scheduled = [...weeklyMenu, ...savedDesserts].find(meal =>
+      mealVersionKey(meal) === mealVersionKey(activeRecipeMeal));
+    const vault = !scheduled && archivedMeals.find(meal => mealVersionKey(meal) === mealVersionKey(activeRecipeMeal));
+    if (scheduled && !scheduled.occurrenceId) {
+      showToast("Save Week and reopen this meal before recording the batch.", "info");
+      return;
+    }
+    const ingredients = fields.ingredients ?? activeRecipe.ingredients.flatMap(line =>
+      parseIngredient(line).map(({ name, amount }) => ({ name, amount })));
+    if (!ingredients.length || (fields.recipeProof && !fields.ingredients)) {
+      showToast("Open a recipe with a complete ingredient list before recording the batch.", "info");
+      return;
+    }
+    setCookingReview({ scope: inventoryScope, selection: { id: crypto.randomUUID(), reference: {
+      ...fields, servings: fields.servings ?? 2, ingredients,
+      occurrence: scheduled?.occurrenceId, vaultId: vault && vault.dbId !== undefined ? String(vault.dbId) : undefined,
+      originalDietaryRestrictions: activeRecipeMeal.dietaryRestrictions,
+    } } });
+    closeRecipeModal();
+    navigateToStage("cook");
+  }
+
   const savedMealKeys = useMemo(
-    () => new Set(weeklyMenu.map((meal) => `${meal.day}::${meal.name}`)),
+    () => new Set(weeklyMenu.map((meal) => mealVersionKey(meal))),
     [weeklyMenu],
   );
   const savedDessertKeys = useMemo(
@@ -956,36 +991,76 @@ export function SmartCartApp() {
       : rawBudgetPercentage >= 80
         ? "text-yellow-600"
         : "text-green-600";
-  const activeTabMeta = mobileTabs.find((tab) => tab.id === activeMobileTab) ?? mobileTabs[0];
+
   const hasMealSurfaceContent =
     Boolean(generatedPlan?.meals?.length) ||
     Boolean(generatedPlan?.desserts?.length);
-  const hasCookSurfaceContent = weeklyMenu.length > 0 || savedDesserts.length > 0;
   const hasVaultSurfaceContent = archivedMeals.length > 0 || Boolean(user);
 
   const activeGroceries = displayGroceriesByCategory.flatMap(([, items]) => items);
   const groceryCount = activeGroceries.length + customItems.length;
   const collectedCount = activeGroceries.filter(item => checkedItems.has(item.item_key)).length + customItems.filter(item => item.isChecked).length;
   const pantryCount = skippedGroceriesByCategory.reduce((count, [, items]) => count + items.length, 0);
-  const hasShoppingSurfaceContent = Boolean(generatedPlan) || hasCookSurfaceContent || groceryCount > 0 || checkPantryItems.length > 0;
-  const cookedCount = cookedHistory.key === cookedStorageKey
-    ? countCookedThisWeek(cookedHistory.entries) : 0;
-  function navigateToStage(stage: MobileTab) {
-    if (window.innerWidth < 768) mobileScrollPositions.current[activeMobileTab] = window.scrollY;
-    setActiveMobileTab(stage);
+  const loadingKitchen = Boolean(user && (isProfileLoading || cloudLoadingUser === user.id));
+  const kitchenLoadError = cloudSyncMessage.startsWith("Could not load your saved week.") ? cloudSyncMessage : undefined;
+  const recordedCooking = inventory?.receipts.flatMap(receipt =>
+    receipt.command.kind === "cook" ? [{ name: receipt.command.recipe.name, cookedAt: receipt.command.preparedAt }] : []) ?? [];
+  const cookedCount = countCookedThisWeek([
+    ...(cookedHistory.key === cookedStorageKey ? cookedHistory.entries : []), ...recordedCooking,
+  ]);
+  const preparedCount = inventory?.kitchen?.batches.filter(batch => batch.remaining > 0).length ?? 0;
+  useEffect(() => {
+    function syncPlannerView() {
+      const view = readPlannerView(window.location.search);
+      setActiveView(view);
+      if (view === "vault") setIsVaultOpen(true);
+    }
+    syncPlannerView();
+    window.addEventListener("popstate", syncPlannerView);
+    return () => window.removeEventListener("popstate", syncPlannerView);
+  }, []);
+  function navigateToStage(stage: PlannerView, { focus = true } = {}) {
+    const href = plannerHref(stage, window.location.search);
+    if (window.location.pathname + window.location.search !== href) window.history.pushState(null, "", href);
+    setActiveView(stage);
     if (stage === "vault") setIsVaultOpen(true);
-    if (stage === "shop") setGroceryOpen(true);
+    if (focus) window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      document.querySelector<HTMLElement>("[data-planner-heading]")?.focus({ preventScroll: true });
+    });
+  }
+  function openShoppingPantryCheck() {
+    navigateToStage("shop", { focus: false });
     window.requestAnimationFrame(() => {
-      if (window.innerWidth < 768) window.scrollTo({ top: mobileScrollPositions.current[stage] ?? 0, behavior: "instant" });
-      else (document.getElementById(`desktop-${stage}`) ?? document.getElementById("desktop-meals"))?.scrollIntoView({ block: "start", behavior: "instant" });
+      const disclosure = document.querySelector<HTMLDetailsElement>("[data-shop-pantry-check]");
+      if (!disclosure) {
+        document.querySelector<HTMLElement>("[data-planner-heading]")?.focus();
+        return;
+      }
+      disclosure.open = true;
+      disclosure.querySelector("summary")?.focus();
     });
   }
   const pantryCheck = checkPantryItems.length
-    ? <SmartCartPantryCheck key={planOwner} items={checkPantryItems} onAnswer={answerPantry} />
+    ? <SmartCartPantryCheck key={planOwner} items={checkPantryItems} onAnswer={answerPantry} onOpenPantry={()=>navigateToStage("pantry")} />
     : undefined;
   const grocerySidebar = (
     <SmartCartGrocerySidebar
+      key={planOwner}
       pantryCheck={pantryCheck}
+      pantryCheckCount={checkPantryItems.length}
+      loading={loadingKitchen}
+      loadError={kitchenLoadError}
+      purchaseTransfer={user && !isProfileLoading ? <SmartCartPurchaseTransfer
+        key={inventoryScope} owner={planOwner} mode={inventoryMode} revision={inventory?.revision ?? 0}
+        entries={inventory?.entries ?? pantryEntries} receipts={inventory?.receipts.filter(item=>item.command.kind==="purchase"||item.command.kind==="correction") ?? []}
+        candidates={purchaseCandidates}
+        blocked={canPersistPantryMemory && !cloud ? "Cloud Pantry is unavailable for transfers right now."
+          : !canPersistPantryMemory && (!device.ready || device.error) ? device.error || "Checking this device’s pantry."
+          : pantryNeedsConfirmation ? "Review your current stock in Pantry first."
+          : pantryDirty ? "Save your pantry edits before confirming purchases." : ""}
+        onCommit={commitPurchase} onPantry={()=>navigateToStage("pantry")} onRefresh={refreshInventory}
+      /> : undefined}
       hasUnknownPrices={hasUnknownPrices}
                 {...firstUseGuidance.propsFor("shop")}
                 onEnterStoreMode={() => setIsStoreMode(true)}
@@ -1000,10 +1075,7 @@ export function SmartCartApp() {
                 customItems={customItems}
                 displayGroceriesByCategory={displayGroceriesByCategory}
                 formatCurrency={formatCurrency}
-                isGroceryOpen={isGroceryOpen}
-                newCustomItem={newCustomItem}
                 onAddCustomItem={handleAddCustomItem}
-                onChangeCustomItem={setNewCustomItem}
                 onCopyShoppingList={handleCopyShoppingList}
                 onRemoveCustomItem={removeCustomItem}
                 onRemoveGroceryItem={removeGroceryItem}
@@ -1011,7 +1083,6 @@ export function SmartCartApp() {
                 onRestoreSkippedItem={restoreSkippedItem}
                 onSetCustomItemChecked={setCustomItemChecked}
                 onToggleCheckedItem={toggleCheckedItem}
-                onToggleGroceryOpen={() => setGroceryOpen(!isGroceryOpen)}
                 parsedBudget={parsedBudget}
                 rawBudgetPercentage={rawBudgetPercentage}
                 restoredItems={restoredItems}
@@ -1049,8 +1120,12 @@ export function SmartCartApp() {
     <button type="button" onClick={() => navigateToStage("week")} className="mt-4 rounded-full bg-pine px-5 py-3 text-sm font-semibold text-white">Review Your Week</button>
   </div> : null;
 
-  function handleGenerationCompleted(job: GenerationJob) {
+  function handleGenerationCompleted(job: GenerationJob, submitted?: GenerationJob["input"]) {
     const data = job.result as GenerateListResponse;
+    if (submitted?.mealSourceMode==="pantry-only"&&submitted.pantryInventory) {
+      freeActivePantry.start(job.id,Date.parse(job.created_at),[...data.meals,...data.desserts].flatMap(meal=>meal.ingredients?.map(i=>i.name)??[]),submitted.pantryInventory,
+        JSON.stringify(pantryPayload)===JSON.stringify(pantryCloudPayload(submitted.pantryInventory)));
+    } else if (job.input.mealSourceMode!=="pantry-only"&&!weeklyMenu.some(meal=>meal.pantryBatchId)) freeActivePantry.clear();
     setGeneratedPlan(data);
     persistGeneratedPlan(data);
     setHasAppliedUpgrades(Boolean(job.input.apply_upgrades));
@@ -1058,7 +1133,35 @@ export function SmartCartApp() {
     showToast("Your meal options are ready. Open Meals to choose what to cook.", "success");
   }
 
+  async function reviewGenerationRecovery() {
+    const recovery = generation.recovery;
+    if (!recovery) return;
+    const expectedUser = user?.id;
+    navigateToStage("plan", { focus: false });
+    setPlanning(current => current?.owner === planOwner ? { ...current, step: 5 } : current);
+    window.requestAnimationFrame(() => {
+      const heading = Array.from(document.querySelectorAll<HTMLElement>('[aria-label="Guided weekly planning"] h2'))
+        .find(element => element.getClientRects().length);
+      heading?.focus();
+    });
+    const fresh = await household.refresh();
+    if (currentUserId.current !== expectedUser) return;
+    if (!fresh || fresh.malformed) {
+      setValidationError("Check your current kitchen preferences before generating again.");
+      return;
+    }
+    setPlanning(current => current?.owner === planOwner ? {
+      ...current, form: reconcileHousehold(current.form, fresh, current.householdBasis, current.weeklyOverrides),
+      householdRevision: fresh.revision, householdBasis: fresh.preferences,
+    } : current);
+    generation.reviewRecovery(recovery.jobId, fresh.revision);
+    setValidationError(null);
+  }
+
   async function submitPlan(applyUpgrades = false) {
+    const fresh=await household.refresh();
+    if(!fresh){setValidationError("Your current kitchen settings could not be checked. Your draft is preserved. Retry later.");return false;}
+    if(ownedPlanning?.householdRevision!==fresh.revision){setPlanning(current=>current?.owner===planOwner?{...current,form:reconcileHousehold(current.form,fresh,current.householdBasis,current.weeklyOverrides),householdRevision:fresh.revision,householdBasis:fresh.preferences,step:5,settingsNotice:"Your kitchen preferences changed. Review the updated effective settings before generating."}:current);setValidationError("Kitchen preferences changed. Review the current settings, then generate again.");return false;}
     if (generationInFlight.current) return false;
     setValidationError(null);
     setRequestError(null);
@@ -1076,17 +1179,23 @@ export function SmartCartApp() {
       return false;
     }
 
+    if (formState.mealSourceMode === "pantry-only" && pantryNeedsConfirmation) {
+      setValidationError("Review your current measurements in Pantry before planning with Pantry Only.");
+      return;
+    }
     if (formState.mealSourceMode === "pantry-only" && combinedPantryItems.length === 0) {
       setValidationError("Add an on-hand ingredient for pantry-only suggestions, or choose pantry and store.");
       return false;
     }
 
     return generation.start({
+          householdRevision: fresh.revision,
           budget,
           diet: dietForGeneration(formState.diet),
           cuisinePreference: isPlusMember ? safeTrim(formState.cuisinePreference) : "",
           householdSize,
           mealSourceMode: formState.mealSourceMode,
+          pantryInventory: formState.mealSourceMode === "pantry-only" ? pantryPayload : undefined,
           combinedPantryItems: combinedPantryItems.join(", "),
           fullyStocked: Array.from(fullyStocked),
           runningLow: Array.from(runningLow),
@@ -1112,7 +1221,7 @@ export function SmartCartApp() {
     if (didStartPlan) {
       navigateToStage("meals");
     } else {
-      setActiveMobileTab("plan");
+      navigateToStage("plan");
     }
   }
 
@@ -1126,6 +1235,11 @@ export function SmartCartApp() {
     }
 
     const dessertKey = `${dessert.title}-${index}`;
+    const source = recipeSourceFields({ ...dessert, name: dessert.title });
+    const originalOwner = planOwner;
+    const claim = JSON.stringify([originalOwner, "dessert", index, source.recipeProof ?? source]);
+    if (replacementInFlight.current.has(claim)) return;
+    replacementInFlight.current.add(claim);
     setReplacingDessertKey(dessertKey);
     setRequestError(null);
 
@@ -1135,6 +1249,7 @@ export function SmartCartApp() {
         headers: await getMealRequestHeaders(user?.id),
         body: JSON.stringify({
           rejectedDessertTitle: dessert.title,
+          originalRecipe: { ...source, originalDietaryRestrictions: dessert.dietaryRestrictions },
           avoidIngredients: safeTrim(formState.avoidIngredients),
           availableEquipment: formState.availableEquipment,
           prepTime: formState.prepTime,
@@ -1152,13 +1267,14 @@ export function SmartCartApp() {
         error?: string;
       };
 
+      if(currentPlanOwner.current !== originalOwner) return;
       if (!response.ok) {
         setRequestError(`Error ${response.status}: ${data.error || "Request failed."}`);
         return;
       }
 
       setGeneratedPlan((current) => {
-        if (!current) {
+        if (!current || current.desserts[index] !== dessert) {
           return current;
         }
 
@@ -1171,6 +1287,10 @@ export function SmartCartApp() {
                   description: data.description,
                   ingredients: data.ingredients,
                   imageUrl: data.imageUrl,
+                  servings: data.servings,
+                  dietaryRestrictions: data.dietaryRestrictions,
+                  recipeMode: data.recipeMode,
+                  recipeProof: data.recipeProof,
                 }
               : currentDessert,
           ),
@@ -1182,14 +1302,17 @@ export function SmartCartApp() {
 
       setSavedDesserts((current) =>
         current.map((savedDessert) =>
-          savedDessert.name === dessert.title
+          getRecipeSourceKey(savedDessert) === getRecipeSourceKey({ ...dessert, name: dessert.title, notes: savedDessert.notes, servings: dessert.servings ?? savedDessert.servings })
             ? {
                 ...savedDessert,
                 day: `Sweet Treat ${index + 1}`,
                 name: data.title,
                 notes: "",
                 description: data.description,
-                dietaryRestrictions: formState.diet,
+                dietaryRestrictions: data.dietaryRestrictions ?? formState.diet,
+                servings: data.servings ?? savedDessert.servings,
+                recipeMode: data.recipeMode,
+                recipeProof: data.recipeProof,
                 ingredients: data.ingredients,
                 imageUrl: data.imageUrl,
               }
@@ -1202,10 +1325,13 @@ export function SmartCartApp() {
           user_id: safeTrim(user?.id),
           day: `Sweet Treat ${index + 1}`,
           name: data.title,
-          servings: Number(formState.householdSize) || 2,
+          servings: data.servings ?? (Number(formState.householdSize) || 2),
           notes: data.description,
           ingredients: data.ingredients,
           imageUrl: data.imageUrl,
+          recipeMode: data.recipeMode,
+          recipeProof: data.recipeProof,
+          dietaryRestrictions: data.dietaryRestrictions,
         });
       }
     } catch (error) {
@@ -1213,25 +1339,26 @@ export function SmartCartApp() {
         error instanceof Error ? error.message : "Failed to replace dessert.",
       );
     } finally {
-      setReplacingDessertKey(null);
+      replacementInFlight.current.delete(claim);
+      setReplacingDessertKey(current => current === dessertKey ? null : current);
     }
   }
 
   function performSaveToWeeklyMenu(meal: MealPlanItem) {
     const bound=bindNewMealOwner(meal,safeTrim(user?.id));
     if(!bound)return;
-    meal=bound;
-    const mealKey = `${meal.day}::${meal.name}`;
+    meal={...bound,occurrenceId:crypto.randomUUID()};
+    const mealKey = mealVersionKey(meal);
     const sweetTreat = isSweetTreatMeal(meal);
     const currentLineup = sweetTreat ? savedDesserts : weeklyMenu;
-    if (currentLineup.some((item) => `${item.day}::${item.name}` === mealKey)) return;
+    if (currentLineup.some((item) => mealVersionKey(item) === mealKey)) return;
     if (!sweetTreat && !hasRoomForMeal(weeklyMenu, meal)) {
       showToast(`This Week has five ${mealKindLabel(getMealKind(meal)).toLowerCase()} meals. Cook one before adding another.`, "info");
       return;
     }
 
     const addMeal = (current: MealPlanItem[]) =>
-      current.some((item) => `${item.day}::${item.name}` === mealKey)
+      current.some((item) => mealVersionKey(item) === mealKey)
         ? current
         : [...current, meal];
     if (sweetTreat) setSavedDesserts(addMeal);
@@ -1241,7 +1368,7 @@ export function SmartCartApp() {
       if (!current) return current;
       const nextPlan = {
         ...current,
-        meals: sweetTreat ? current.meals : current.meals.filter((item) => `${item.day}::${item.name}` !== mealKey),
+        meals: sweetTreat ? current.meals : current.meals.filter((item) => mealVersionKey(item) !== mealKey),
         desserts: sweetTreat ? current.desserts.filter((item) => item.title !== meal.name) : current.desserts,
       };
       persistGeneratedPlan(nextPlan);
@@ -1265,15 +1392,15 @@ export function SmartCartApp() {
   }
 
   function performRemoveFromWeeklyMenu(meal: MealPlanItem) {
-    const mealKey = `${meal.day}::${meal.name}`;
+    const mealKey = mealVersionKey(meal);
     const sweetTreat = isSweetTreatMeal(meal);
     const lineup = sweetTreat ? savedDesserts : weeklyMenu;
-    const position = lineup.findIndex((item) => `${item.day}::${item.name}` === mealKey);
+    const position = lineup.findIndex((item) => mealVersionKey(item) === mealKey);
     if (position < 0) return;
     const entry = { name: meal.name, cookedAt: new Date().toISOString() };
     setMealUndo({ meal: lineup[position], position, sweetTreat, entry, storageKey: cookedStorageKey });
     setCookedHistory((current) => ({ key: cookedStorageKey, entries: [...(current.key === cookedStorageKey ? current.entries : []), entry] }));
-    const removeMeal = (current: MealPlanItem[]) => current.filter((item) => `${item.day}::${item.name}` !== mealKey);
+    const removeMeal = (current: MealPlanItem[]) => current.filter((item) => mealVersionKey(item) !== mealKey);
     if (sweetTreat) setSavedDesserts(removeMeal);
     else setWeeklyMenu(removeMeal);
     setToastMessage(null);
@@ -1325,7 +1452,7 @@ export function SmartCartApp() {
       const mealMatcher = (candidate: MealPlanItem) =>
         meal.dbId
           ? candidate.dbId === meal.dbId
-          : candidate.name === meal.name;
+          : mealVersionKey(candidate) === mealVersionKey(meal);
 
       if (!isPlusMember && archivedMeals.length >= FREE_VAULT_LIMIT) {
         showToast(
@@ -1432,7 +1559,8 @@ export function SmartCartApp() {
     const mealMatcher = (candidate: MealPlanItem) =>
       meal.dbId
         ? candidate.dbId === meal.dbId
-        : candidate.name === meal.name;
+        : mealVersionKey(candidate) === mealVersionKey(meal);
+    const occurrence = { ...meal, occurrenceId: crypto.randomUUID() };
 
     // Adding a favorite to this week keeps its reusable cloud Vault copy.
 
@@ -1440,7 +1568,7 @@ export function SmartCartApp() {
       setSavedDesserts((current) =>
         current.some((savedDessert) => mealMatcher(savedDessert))
           ? current
-          : [...current, meal],
+          : [...current, occurrence],
       );
       showToast(`${meal.name} is in This Week and included in your shopping list.`, "success");
       return;
@@ -1455,7 +1583,7 @@ export function SmartCartApp() {
         return current;
       }
 
-      return [...current, meal];
+      return [...current, occurrence];
     });
     showToast(`${meal.name} is in This Week and included in your shopping list.`, "success");
   }
@@ -1469,7 +1597,7 @@ export function SmartCartApp() {
     const mealMatcher = (candidate: MealPlanItem) =>
       meal.dbId
         ? candidate.dbId === meal.dbId
-        : candidate.name === meal.name;
+        : mealVersionKey(candidate) === mealVersionKey(meal);
 
     const isVaultMeal = archivedMeals.some((archivedMeal) => mealMatcher(archivedMeal));
 
@@ -1543,12 +1671,16 @@ export function SmartCartApp() {
       user_id: safeTrim(user?.id),
       day: `Sweet Treat ${index + 1}`,
       name: dessert.title,
-      servings: Number(formState.householdSize) || 2,
+      servings: dessert.servings ?? (Number(formState.householdSize) || 2),
       notes: "",
       description: dessert.description,
-      dietaryRestrictions: formState.diet,
+      dietaryRestrictions: dessert.dietaryRestrictions ?? formState.diet,
       ingredients: dessert.ingredients,
       imageUrl: dessert.imageUrl,
+      recipeMode: dessert.recipeMode,
+      recipeProof: dessert.recipeProof,
+      cookMethod: dessert.cookMethod,
+      pantryBatchId: dessert.pantryBatchId,
     };
 
     if (!isAlreadySaved) {
@@ -1593,8 +1725,8 @@ export function SmartCartApp() {
   async function performClearForm() {
     const userId = user?.id || "";
 
-    setPlanning({ owner: planOwner, form: clearedFormState, step: 0, returning: false });
-    setPantrySnapshot({owner:planOwner,ready:true,entries:[]});
+    setPlanning({owner:planOwner,form:clearedFormState,step:0,returning:false,householdBasis:household.snapshot?.preferences,householdRevision:household.snapshot?.revision,weeklyOverrides:[]});
+    if(!inventory) setPantrySnapshot({owner:planOwner,ready:true,entries:[],cloud:canPersistPantryMemory});
     setValidationError(null);
     setRequestError(null);
     setGeneratedPlan(null);
@@ -1604,6 +1736,7 @@ export function SmartCartApp() {
     setRestock(new Set());
     setHasAppliedUpgrades(false);
     resetGroceryState();
+    freeActivePantry.clear();
     setMealUndo(null);
     setIsStoreMode(false);
     resetRecipeState();
@@ -1614,10 +1747,10 @@ export function SmartCartApp() {
     setRejectedHistory({ owner: planOwner, entries: [] });
     clearStoredJson(rejectionStorageKey);
     setExpandedDetailCards(new Set());
-    mobileScrollPositions.current = {};
+
     setCloudSyncMessage("");
     setSaveStatus("idle");
-    setActiveMobileTab("plan");
+    navigateToStage("plan");
 
     clearStoredJson(
       planningKey,
@@ -1628,8 +1761,8 @@ export function SmartCartApp() {
 
     if (userId) {
       try {
-        await saveWeekToCloud(userId, [], canPersistPantryMemory ? [] : null);
-        if (currentUserId.current === userId) setSavedSnapshot(weekSnapshot([], [], canPersistPantryMemory ? [] : null));
+        await saveWeekToCloud(userId, [], null);
+        if (currentUserId.current === userId) setSavedSnapshot(weekSnapshot([], [], canPersistPantryMemory ? pantryCloudPayload(cloud?.entries ?? pantryEntries) : null));
       } catch (error) {
         console.error("Failed to clear cloud session state:", error);
         setSaveStatus("error");
@@ -1649,6 +1782,9 @@ export function SmartCartApp() {
   }
 
   async function handleConfirmDialogConfirm() {
+    if(confirmPending.current)return;
+    confirmPending.current=true;setConfirmBusy(true);
+    try {
     const currentDialog = confirmDialog;
 
     if (!currentDialog) {
@@ -1673,9 +1809,6 @@ export function SmartCartApp() {
       }
     }
 
-    setConfirmDialog(null);
-    setConfirmDontShowAgain(false);
-
     if (currentDialog.kind === "clear") {
       await performClearForm();
       return;
@@ -1698,6 +1831,12 @@ export function SmartCartApp() {
 
     if (currentDialog.kind === "stashToVault") {
       await performArchiveMeal(currentDialog.meal);
+    }
+    } finally {
+      // Keep the modal mounted while asynchronous changes remove its trigger.
+      // Its close effect can then choose a live fallback after the row is gone.
+      setConfirmDialog(null);setConfirmDontShowAgain(false);
+      confirmPending.current=false;setConfirmBusy(false);
     }
   }
 
@@ -1876,6 +2015,11 @@ export function SmartCartApp() {
       notes: resolvedNotes,
       description: record && "description" in record && typeof record.description === "string" ? record.description : undefined,
       dietaryRestrictions: record && "dietaryRestrictions" in record && typeof record.dietaryRestrictions === "string" ? record.dietaryRestrictions : undefined,
+      recipeMode: record?.recipeMode === "pantry-only" || record?.recipeMode === "pantry-and-store" ? record.recipeMode : undefined,
+      recipeProof: record && typeof record.recipeProof === "string" ? record.recipeProof : undefined,
+      cookMethod: cookMethodIds.find(id=>id===record?.cookMethod),
+      pantryBatchId: record && typeof record.pantryBatchId === "string" ? record.pantryBatchId : undefined,
+      occurrenceId: typeof record?.occurrenceId==="string" ? record.occurrenceId : fallback.dbId!==undefined ? String(fallback.dbId) : undefined,
       scheduledDay: normalizeCookingDay(record && "scheduledDay" in record ? record.scheduledDay : undefined),
       ingredients: hydratedIngredients,
       instructions: (rawInstructions || []).filter(
@@ -1936,24 +2080,28 @@ export function SmartCartApp() {
   }, [formState.householdSize, rehydrateMealRecord]);
 
   const loadSessionFromCloud = useCallback(async (userId: string) => {
-    if (cloudLoadInFlight.current === userId) return;
-    cloudLoadInFlight.current = userId;
+    const scope=`${userId}:${canPersistPantryMemory ? "cloud" : "device"}`;
+    if (cloudLoadInFlight.current === scope) return;
+    cloudLoadInFlight.current = scope;
     setCloudLoadingUser(userId);
     const draft = recoverWeekDraft<MealPlanItem>(loadStoredJson(weekDraftKey(userId)), userId);
+    const pendingPantryKey=`${weekDraftKey(userId)}:pantry-review`;
     if (draft?.dirty) {
       setWeeklyMenu(draft.dinners);
       setSavedDesserts(draft.desserts);
-      if (canPersistPantryMemory) setPantrySnapshot({owner:userId,ready:true,entries:normalizePantry(draft.pantryEntries??draft.pantry)});
     }
     setCloudSyncMessage("Loading your saved week...");
     try {
       const [ownedPantryItems, { dinners: hydratedDinners, desserts: hydratedDesserts }] =
         await Promise.all([
-          canPersistPantryMemory ? fetchPantrySnapshot(userId) : Promise.resolve({entries:[],supportsQuantities:false}),
+          canPersistPantryMemory ? requestCloudInventory(userId).then(state=>({entries:state.entries,supportsQuantities:true,state})).catch(error=>{
+            if (error instanceof InventoryRequestFailure && error.code==="unavailable") return fetchPantrySnapshot(userId).then(result=>({...result,state:null}));
+            throw error;
+          }) : Promise.resolve({entries:[],supportsQuantities:false,state:null}),
           fetchSavedMeals(userId),
         ]);
 
-      if (currentUserId.current !== userId) return;
+      if (currentInventoryScope.current !== scope) return;
       // Retain an older account-owned unsynced lineup during the first upgrade.
       const legacyDinners = loadStoredJson<MealPlanItem[]>(SMART_CART_WEEKLY_MENU_STORAGE_KEY);
       const legacyDesserts = loadStoredJson<MealPlanItem[]>(SMART_CART_SAVED_DESSERTS_STORAGE_KEY);
@@ -1965,7 +2113,19 @@ export function SmartCartApp() {
       const resolvedPantryEntries=ownedPantryItems.entries;
       const resolvedPantryItems=pantryCloudPayload(resolvedPantryEntries);
       setPantryCloudReady(ownedPantryItems.supportsQuantities);
-      if(canPersistPantryMemory){setPantrySnapshot({owner:userId,ready:true,entries:draft?.dirty?normalizePantry(draft.pantryEntries??draft.pantry):resolvedPantryEntries});setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());}
+      if(canPersistPantryMemory){
+        const storedDraft=loadStoredJson<{owner:string;entries:PantryEntry[]}>(pendingPantryKey);
+        if(storedDraft?.owner===userId)setOlderPantryDraft(storedDraft);
+        const useDraft=draft?.dirty && (!ownedPantryItems.state || draft.pantryRevision===ownedPantryItems.state.revision);
+        if(ownedPantryItems.state && draft?.dirty && !useDraft){
+          const backup={owner:userId,entries:normalizePantry(draft.pantryEntries??draft.pantry)};
+          saveStoredJson(pendingPantryKey,backup);
+          setOlderPantryDraft(backup);
+        }
+        setCloudInventory(ownedPantryItems.state ? {owner:userId,inventory:ownedPantryItems.state} : null);
+        setPantrySnapshot({owner:userId,ready:true,entries:normalizePantry(useDraft ? draft?.pantryEntries??draft?.pantry : resolvedPantryEntries),cloud:true});
+        setFullyStocked(new Set());setRunningLow(new Set());setRestock(new Set());
+      }
 
       setWeeklyMenu(resolvedWeeklyMenu);
       setSavedDesserts(resolvedSavedDesserts);
@@ -1973,13 +2133,15 @@ export function SmartCartApp() {
       setLoadedCloudUser(userId);
       setSaveStatus("idle");
     } catch (error) {
-      if (currentUserId.current !== userId) return;
+      if (currentInventoryScope.current !== scope) return;
       if (draft?.dirty) setRecoveredDraftUser(userId);
       setCloudSyncMessage(`Could not load your saved week. Retry Save will retry loading first. ${saveErrorMessage(error)}`);
       setSaveStatus("error");
     } finally {
-      if (cloudLoadInFlight.current === userId) cloudLoadInFlight.current = null;
-      setCloudLoadingUser((current) => current === userId ? null : current);
+      if (cloudLoadInFlight.current === scope) {
+        cloudLoadInFlight.current = null;
+        setCloudLoadingUser((current) => current === userId ? null : current);
+      }
     }
   }, [canPersistPantryMemory, fetchSavedMeals]);
 
@@ -2080,14 +2242,16 @@ export function SmartCartApp() {
       ];
 
       if(canPersistPantryMemory&&!pantryCloudReady)throw new Error("Pantry quantity storage is not yet available. Your device draft is preserved; the reviewed database update is required before cloud sync.");
-      await saveWeekToCloud(userId, weeklyMenuRows, canPersistPantryMemory ? pantryPayload : null);
+      const pantryToSave=canPersistPantryMemory && (!cloud || pantryDirty) ? pantryPayload : null;
+      const revision=await saveWeekToCloud(userId, weeklyMenuRows, pantryToSave, pantryToSave ? cloud?.revision : undefined);
       if (currentUserId.current !== userId) return;
+      if(revision!==undefined && pantryToSave) setCloudInventory(previous=>previous?.owner===userId
+        ? {...previous,inventory:{...previous.inventory,revision,entries:normalizePantry(pantryToSave)}} : previous);
       setSavedSnapshot(snapshotBeingSaved);
       const stillSaved = currentSnapshotRef.current === snapshotBeingSaved;
       setSaveStatus(stillSaved ? "saved" : "idle");
       setCloudSyncMessage(stillSaved ? "Your week is saved to cloud." : "The earlier version was saved. Save again to sync your latest changes.");
     } catch (error) {
-      console.error("Supabase Save Error:", error);
       if (currentUserId.current !== userId) return;
       setCloudSyncMessage(
         `Save failed. ${localSaveFailed ? "Keep this page open and retry." : "Your draft is still on this computer."} ${saveErrorMessage(error)}`,
@@ -2146,7 +2310,7 @@ export function SmartCartApp() {
     }
 
     setWaitlistEmail((current) => current || safeTrim(user?.email));
-    setActiveMobileTab("vault");
+    navigateToStage("vault");
     showToast("MealCaddie Plus is not taking payments yet. Join the waitlist for early access.", "info");
   }
 
@@ -2155,7 +2319,7 @@ export function SmartCartApp() {
       return;
     }
 
-    const mealKey = `${meal.day}::${meal.name}`;
+    const mealKey = mealVersionKey(meal);
     const budget = Number(formState.budget);
     const householdSize = Number(formState.householdSize);
     const currentMealsContext = Array.from(
@@ -2166,6 +2330,9 @@ export function SmartCartApp() {
       ),
     ).join(", ");
 
+    const claim = JSON.stringify([planOwner, "dinner", mealKey]);
+    if (replacementInFlight.current.has(claim)) return;
+    replacementInFlight.current.add(claim);
     setReplacingMealKey(mealKey);
     setRequestError(null);
     // Record the user's rejection even if the replacement provider fails. Scope
@@ -2186,6 +2353,7 @@ export function SmartCartApp() {
             householdSize,
             combinedPantryItems: combinedPantryItems.join(", "),
             rejectedMealTitle: meal.name,
+            originalRecipe: { ...recipeSourceFields(meal), originalDietaryRestrictions: meal.dietaryRestrictions },
             mealSourceMode: formState.mealSourceMode,
             mealType: getMealKind(meal),
             prepTime: formState.prepTime,
@@ -2214,9 +2382,11 @@ export function SmartCartApp() {
         user_id: safeTrim(meal.user_id) || safeTrim(user?.id),
         day: meal.day,
         name: data.title,
-        servings: meal.servings,
+        servings: data.servings ?? meal.servings,
         description: data.description,
-        dietaryRestrictions: formState.diet,
+        dietaryRestrictions: data.dietaryRestrictions ?? formState.diet,
+        recipeMode: data.recipeMode,
+        recipeProof: data.recipeProof,
         notes: `Approx. prep time: ${data.prepTime} minutes.`,
         ingredients: replacementIngredientItems(data.ingredients),
       };
@@ -2227,7 +2397,7 @@ export function SmartCartApp() {
         }
 
         const nextMeals = [...current.meals];
-        if (currentPlanOwner.current !== planOwner) return current;
+        if (currentPlanOwner.current !== planOwner || nextMeals[index] !== meal) return current;
         nextMeals[index] = replacementMeal;
 
         const nextPlan = {
@@ -2241,7 +2411,7 @@ export function SmartCartApp() {
 
       setWeeklyMenu((current) =>
         current.map((savedMeal) =>
-          `${savedMeal.day}::${savedMeal.name}` === mealKey
+          mealVersionKey(savedMeal) === mealKey
             ? replaceScheduledRecipe(savedMeal,replacementMeal)
             : savedMeal,
         ),
@@ -2249,16 +2419,17 @@ export function SmartCartApp() {
 
       if (
         activeRecipeMeal &&
-        `${activeRecipeMeal.day}::${activeRecipeMeal.name}` === mealKey
+        mealVersionKey(activeRecipeMeal) === mealKey
       ) {
-        setActiveRecipeMeal(current=>current&&`${current.day}::${current.name}`===mealKey?replaceScheduledRecipe(current,replacementMeal):current);
+        setActiveRecipeMeal(current=>current&&mealVersionKey(current)===mealKey?replaceScheduledRecipe(current,replacementMeal):current);
       }
     } catch (error) {
       setRequestError(
         error instanceof Error ? error.message : "Failed to replace meal.",
       );
     } finally {
-      setReplacingMealKey(null);
+      replacementInFlight.current.delete(claim);
+      setReplacingMealKey(current => current === mealKey ? null : current);
     }
   }
 
@@ -2273,15 +2444,37 @@ export function SmartCartApp() {
       onEmailLogin={handleLogin}
       onContinueAsGuest={() => {
         setHasContinuedAsGuest(true);
-        setActiveMobileTab(weeklyMenu.length || savedDesserts.length ? "week" : "plan");
+        navigateToStage(weeklyMenu.length || savedDesserts.length ? "week" : "plan");
         window.scrollTo({ top: 0, behavior: "instant" });
       }}
     />;
   }
 
   return (
-      <main className="mealcaddie-surface min-h-screen flex flex-col items-center px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 md:pb-12 md:pt-8">
-        <PersonalizedWelcome />
+      <PlannerShell view={activeView} onNavigate={navigateToStage} onAccount={() => setIsAccountOpen(true)}
+        status={<>
+        <SmartCartGenerationProgress phase={generation.showProgress && isLoading ? generation.job?.status === "queued" ? "queued" : "building" : null} includeDessert={Boolean(generation.job?.input.includeDessert ?? formState.includeDessert)} includeBreakfast={Boolean(generation.job?.input.includeBreakfast ?? formState.includeBreakfast)} includeLunch={Boolean(generation.job?.input.includeLunch ?? formState.includeLunch)} onContinue={() => generation.setShowProgress(false)} />
+        {generation.recovery ? <div className="mb-4 w-full max-w-7xl rounded-2xl border border-pine/20 bg-white p-4">
+          <p role="status" className="text-sm text-ink/80">
+            {generation.statusCheck !== "confirmed"
+              ? "Checking the status of your blocked planning request."
+              : generation.recovery.status === "queued" || generation.recovery.status === "running"
+                ? "Current kitchen preferences block this request. Wait for it to finish before starting another plan."
+                : generation.recovery.status === "failed"
+                  ? "This planning request ended. Review your current kitchen preferences before generating again."
+                  : "A planning request was blocked. Review your current kitchen preferences before generating again."}
+          </p>
+          {activeView !== "today" ? <button type="button" className="mt-1 min-h-11 text-sm font-semibold text-pine underline" onClick={() => void reviewGenerationRecovery()}>
+            Review current kitchen preferences
+          </button> : null}
+        </div> : null}
+        {(isLoading || generation.message) ? <div className="w-full max-w-7xl mb-4 rounded-2xl border border-pine/20 bg-white p-4" role="status" aria-live="polite">
+          <p className="text-sm text-ink/80">{generation.message || (generation.job?.status === "queued" ? "Your plan is saved and waiting to start. You can keep using MealCaddie." : "Your plan is being prepared. You can leave and return to your finished meal options.")}</p>
+          {isLoading && activeView !== "today" ? <button type="button" onClick={() => generation.setShowProgress(true)} className="mt-2 min-h-11 text-sm font-semibold text-pine underline">View planning progress</button> : null}
+        </div> : null}
+        {activeView === "today" || activeView === "week" ? <PersonalizedWelcome /> : null}
+        </>}
+        overlays={<>
         <SmartCartStoreMode
           open={isStoreMode} onClose={() => setIsStoreMode(false)}
           pantryCheck={pantryCheck}
@@ -2345,11 +2538,6 @@ export function SmartCartApp() {
             </div>
           </div>
         ) : null}
-        <SmartCartGenerationProgress phase={generation.showProgress && isLoading ? generation.job?.status === "queued" ? "queued" : "building" : null} includeDessert={Boolean(generation.job?.input.includeDessert ?? formState.includeDessert)} includeBreakfast={Boolean(generation.job?.input.includeBreakfast ?? formState.includeBreakfast)} includeLunch={Boolean(generation.job?.input.includeLunch ?? formState.includeLunch)} onContinue={() => generation.setShowProgress(false)} />
-        {(isLoading || generation.message) ? <div className="w-full max-w-7xl mb-4 rounded-2xl border border-pine/20 bg-white p-4" role="status" aria-live="polite">
-          <p className="text-sm text-ink/80">{generation.message || (generation.job?.status === "queued" ? "Your plan is saved and waiting to start. You can keep using MealCaddie." : "Your plan is being prepared. You can leave and return to your finished meal options.")}</p>
-          {isLoading ? <button type="button" onClick={() => generation.setShowProgress(true)} className="mt-2 text-sm font-semibold text-pine underline">View planning progress</button> : null}
-        </div> : null}
         <SmartCartFeedback
           undoMessage={mealUndo?.storageKey === cookedStorageKey
             ? !mealUndo.sweetTreat && !hasRoomForMeal(weeklyMenu, mealUndo.meal) && !weeklyMenu.some((item) => item.day === mealUndo.meal.day && item.name === mealUndo.meal.name)
@@ -2362,6 +2550,7 @@ export function SmartCartApp() {
         confirmCancelLabel={confirmDialogCancelLabel}
         confirmConfirmLabel={confirmDialogConfirmLabel}
         confirmOpen={Boolean(confirmDialog)}
+        confirmBusy={confirmBusy}
         confirmOptOutChecked={confirmDontShowAgain}
         confirmOptOutLabel={confirmDialogOptOutLabel}
         confirmTitle={confirmDialogTitle}
@@ -2393,51 +2582,108 @@ export function SmartCartApp() {
         onUpgrade={handleUpgradeToPlus} onLoginSubmit={handleLogin}
         onSignOut={() => { void supabase.auth.signOut(); }}
         betaEnabled={betaFeature?.betaEnabled} betaExpiresAt={betaFeature?.expiresAt} userPlan={membershipProfile?.plan ?? null} userEmail={safeTrim(user?.email)} />
-      <header className="sticky top-0 z-30 flex min-h-14 w-full max-w-7xl items-center justify-between border-b border-pine/15 bg-cream py-2 md:hidden">
-        <MealCaddieLogo subtitle={activeTabMeta.label} />
-        <button type="button" aria-haspopup="dialog" onClick={() => setIsAccountOpen(true)} className="flex min-h-11 items-center gap-2 rounded-full border border-pine/20 bg-sage/25 px-3 text-sm font-semibold text-pine">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"><circle cx="12" cy="8" r="4" /><path d="M4 21v-2a8 8 0 0 1 16 0v2" /></svg>Account
-        </button>
-      </header>
-      <div className="w-full max-w-7xl mx-auto flex flex-col gap-4 md:gap-8 font-body">
-        <div className="hidden md:block">
-            <SmartCartHeroHeader
-              authMessage={authMessage}
-              email={email}
-              isAuthLoading={isAuthLoading}
-              isProfileLoading={isProfileLoading}
-              onEmailChange={setEmail}
-              onGoogleLogin={handleGoogleLogin}
-              onSwitchGoogleAccount={handleSwitchGoogleAccount}
-              onUpgrade={handleUpgradeToPlus}
-              onLoginSubmit={handleLogin}
-              onSignOut={() => {
-                void supabase.auth.signOut();
-              }}
-              userPlan={membershipProfile?.plan ?? null}
-              userEmail={safeTrim(user?.email)}
-            />
-        </div>
-
-        <div className="grid gap-4 md:hidden">
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "plan" ? `block ${activeTabMeta.panelClass}` : "hidden"
-              }`}
-            >
-            <div className="md:hidden"><DietarySafetySummary compact diet={formState.diet} value={generatedPlan} /></div>
+      <SmartCartRecipeModal
+        diet={formState.diet}
+        userId={safeTrim(user?.id)}
+        onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => mealVersionKey(meal)===mealVersionKey(activeRecipeMeal)) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
+        onRecordCooking={user && activeRecipeMeal ? openCookingReview : undefined}
+        activeRecipe={activeRecipe}
+        activeRecipeMeal={activeRecipeMeal}
+        onClose={closeRecipeModal}
+        recipeError={recipeError}
+        recipeLoadingMeal={recipeLoadingMeal}
+        onReviewPantry={()=>{closeRecipeModal();navigateToStage("pantry");}}
+      />
+        </>}>
+        <PlannerPanel view="today" active={activeView === "today"}>
+          <TodaySummary
+            onNavigate={navigateToStage}
+            meals={sortScheduledMeals([...weeklyMenu, ...savedDesserts]).flatMap(meal => {
+              const day = normalizeCookingDay(meal.scheduledDay);
+              return day ? [{ name: meal.name, day }] : [];
+            })}
+            hasSelectedMeals={weeklyMenu.length + savedDesserts.length > 0}
+            groceryCount={groceryCount}
+            pantryCheckCount={checkPantryItems.length}
+            collectedCount={collectedCount}
+            vaultCount={archivedMeals.length}
+            hasOptions={hasMealSurfaceContent}
+            isPlanning={isLoading}
+            loading={loadingKitchen}
+            loadError={kitchenLoadError}
+            onRetryWeek={user ? () => void loadSessionFromCloud(user.id) : undefined}
+            onViewProgress={() => generation.setShowProgress(true)}
+            onReviewRecovery={generation.recovery ? () => void reviewGenerationRecovery() : undefined}
+            onReviewPantry={openShoppingPantryCheck}
+            preparedCount={preparedCount}
+          />
+        </PlannerPanel>
+        <PlannerPanel view="week" active={activeView === "week"}>{weekDashboard}</PlannerPanel>
+            <PlannerPanel view="pantry" active={activeView === "pantry"}>
+          <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Track what you have on hand. Save your week and Pantry to sync across devices." : "Track what you have on hand. Confirmed purchases stay on this device. Plus syncs Pantry across devices."}</p>
+          {kitchenLoadError && canPersistPantryMemory ? <p role="alert" className="mb-3 rounded-xl border border-berry/25 bg-white p-3 text-sm">{kitchenLoadError}</p> : null}
+          {inventoryNotice?.owner===planOwner ? <p role="status" className="mb-3 text-sm text-pine">{inventoryNotice.text}</p> : null}
+          {olderPantryDraft?.owner===planOwner ? <details className="mb-3 rounded-xl border border-pine/15 bg-white p-3">
+            <summary className="min-h-11 cursor-pointer font-semibold text-pine">Compare earlier Pantry edits</summary>
+            <p className="mb-2 text-sm">These earlier edits were kept separately. Check actual stock before entering any of these amounts.</p>
+            <ul className="space-y-1 text-sm">{olderPantryDraft.entries.map(entry=><li key={entry.name}>{entry.name} · {stockLabel(entry)}</li>)}</ul>
+          </details> : null}
+          {device.state && device.needsConfirmation && !remeasureReady ? <section aria-labelledby="purchased-stock-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
+            <h2 id="purchased-stock-title" className="font-display text-xl text-pine">Check stock from this device</h2>
+            <p className="mb-2 text-sm">{device.measuredExpired ? "Measure current stock again before using older amounts." : "Check that the saved amounts still match what you have on hand."}</p>
+            <details className="mb-2"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-pine">See saved amounts</summary>
+              <ul className="space-y-1 text-sm">{device.state.entries.map(entry=><li key={entry.name}>{entry.name} · {stockLabel(entry)}</li>)}</ul>
+            </details>
+            <button type="button" className="min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={reviewDevicePantry}>{device.measuredExpired ? "Start measuring current stock" : "These amounts still match"}</button>
+          </section> : null}
+          {cloud && pantryDirty ? <div className="mb-3 flex flex-wrap gap-2">
+            <button type="button" className="min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={()=>void saveSessionToCloud()} disabled={isSaving}>Save Week and Pantry</button>
+            <button type="button" className="min-h-11 px-3 text-sm font-semibold text-pine underline" onClick={()=>void refreshInventory().catch(error=>setInventoryNotice({owner:planOwner,text:saveErrorMessage(error)}))}>Load current Pantry</button>
+          </div> : null}
+          {device.state && (pantryDirty || remeasureReady) && (!device.needsConfirmation || remeasureReady) ? <button type="button" className="mb-3 min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={()=>void saveFreePantry()} disabled={savingDevicePantry}>Save pantry edits on this device</button> : null}
+          {!device.state && freeActivePantry.recovered ? <section aria-labelledby="pantry-recovery-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
+            <h2 id="pantry-recovery-title" className="font-display text-xl text-pine">Review amounts from this device</h2>
+            <p className="mt-2 text-sm">These are measurements from your active plan. Check what is still on hand. Your current pantry edits take priority.</p>
+            <details className="mt-2 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-pine">See remembered amounts</summary>
+              <ul className="space-y-1 pb-2">{freeActivePantry.recovered.current.map(item=><li key={item.name}>{item.name} · {item.quantity===undefined?"Amount unknown":formatQuantity({value:item.quantity,unit:item.unit??""})}</li>)}</ul>
+            </details>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="min-h-11 rounded-full bg-pine px-4 py-2 text-sm font-semibold text-white" onClick={()=>{
+                const recovered=freeActivePantry.confirm(pantryEntries);
+                if(recovered){applyPantryEntries(recovered);showToast("Current pantry updated for this device.","success");}
+                else showToast("Saved measurements are unavailable. Enter current amounts below.","info");
+              }}>These amounts still match</button>
+              <button type="button" className="min-h-11 px-3 font-semibold text-pine underline" onClick={()=>freeActivePantry.clear()}>Forget remembered amounts</button>
+            </div>
+          </section>:null}
+          {freeActivePantry.storageFailed?<p role="status" className="mb-3 text-sm text-berry">This browser could not remember the active plan pantry. Enter current amounts again after restarting.</p>:null}
+          <div>
+            {activeView === "pantry" ? (
+              pantrySnapshot.owner === planOwner && pantrySnapshot.ready
+                ? <SmartCartPantryEditor key={planOwner} entries={pantryEntries} options={pantryQuickSelectOptions} onChange={changePantryEntries} requirements={pantryRequirements} />
+                : <p role="status">Loading your pantry…</p>
+            ) : null}
+          </div>
+        </PlannerPanel>
+        <PlannerPanel view="plan" active={activeView === "plan"}>
+            <DietarySafetySummary compact diet={formState.diet} value={generatedPlan} />
             <SmartCartContextForm
               key={planOwner}
               step={ownedPlanning?.step ?? 0}
               canQuickReview={ownedPlanning?.returning}
               onStepChange={(step) => setPlanning(current => current?.owner === planOwner ? { ...current, step } : current)}
               adventureLevelOptions={adventureLevelOptions}
+              pantryEditorVisible={activeView === "plan"}
               pantryEntries={pantryEntries}
               onPantryEntriesChange={changePantryEntries}
               pantryRequirements={pantryRequirements}
               equipmentOptions={equipmentOptions}
               featureError={validationError || requestError || generation.message}
-              formState={formState}
+              formState={{...formState,diet:weeklyForm.diet}}
+              effectiveDiet={formState.diet}
+              settingsReady={!!household.snapshot&&!household.snapshot.malformed&&!household.error}
+              settingsNotice={household.error||(!household.snapshot?"Checking your current kitchen preferences…":ownedPlanning?.settingsNotice)}
+              onRetrySettings={()=>{void household.refresh();}}
               isLoading={isLoading}
               onBudgetChange={budget => setFormState(current => ({ ...current, budget }))}
               onCuisinePreferenceChange={cuisinePreference => setFormState(current => ({ ...current, cuisinePreference }))}
@@ -2460,13 +2706,9 @@ export function SmartCartApp() {
               prepTimeOptions={prepTimeOptions}
               userPlan={userPlan}
             />
-          </section>
+          </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "meals" ? `block ${mobileTabs[1].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="meals" active={activeView === "meals"}>
             {generationFailureNotice}
             {generatedPlan ? (
               <>
@@ -2497,38 +2739,32 @@ export function SmartCartApp() {
                 <p className="mt-3 text-sm leading-7">
                   Build your plan first, then return here to choose your meals and Sweet Treats.
                 </p>
+                <button type="button" className="mt-2 min-h-11 font-semibold text-pine underline" onClick={() => navigateToStage("plan")}>Open Plan</button>
               </div>
             )}
-            </section>
+            </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "shop" ? `block ${mobileTabs[2].panelClass}` : "hidden"
-              }`}
-            >
-            {hasShoppingSurfaceContent ? (
-              grocerySidebar
-            ) : (
-              <div className="rounded-[1.5rem] border border-dashed border-emerald-200 bg-white px-4 py-10 text-center text-ink/60">
-                <p className="font-display text-2xl text-ink">Your grocery list will appear here</p>
-                <p className="mt-3 text-sm leading-7">
-                  Generate a menu first and MealCaddie will organize what you need to buy.
-                </p>
-              </div>
-            )}
-          </section>
+            <PlannerPanel view="shop" active={activeView === "shop"}>
+              {grocerySidebar}
+          </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "cook" ? `block ${mobileTabs[3].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="cook" active={activeView === "cook"}>
               <div className="mb-4 flex items-center justify-between gap-3">
                 <p className="text-sm text-ink/60">{cloudSyncMessage || "Keep this week ready across devices."}</p>
                 <button type="button" disabled={isSaving || cloudLoadingUser === user?.id || !user} onClick={() => void saveSessionToCloud()} className="min-h-11 shrink-0 rounded-full bg-pine px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
                   {saveStatus === "saving" ? "Saving..." : saveStatus === "saved" ? "Saved" : saveStatus === "error" ? "Retry Save" : "Save Week"}
                 </button>
               </div>
+              {user && !isProfileLoading ? <SmartCartKitchenRecords
+                key={inventoryScope} owner={planOwner} mode={inventoryMode} state={inventory} initial={pantryEntries}
+                selection={cookingReview?.scope === inventoryScope ? cookingReview.selection : null}
+                onClearSelection={() => setCookingReview(null)} onPantry={() => navigateToStage("pantry")} onCommit={commitKitchen}
+                blocked={canPersistPantryMemory && !cloud?.kitchen ? "Cooking records are waiting for synced Pantry."
+                  : !canPersistPantryMemory && (!device.ready || device.error) ? device.error || "Checking this device’s Pantry."
+                  : canPersistPantryMemory && pantryDirty ? "Save your pantry edits before updating cooking records." : ""}
+                stockBlocked={pantryNeedsConfirmation ? "Reconfirm current amounts in Pantry before recording cooking."
+                  : pantryDirty ? "Save your pantry edits before recording cooking." : ""}
+              /> : null}
               <SmartCartCookSections
                 {...firstUseGuidance.propsFor("cook")}
                 expandedDetailCards={expandedDetailCards}
@@ -2537,17 +2773,15 @@ export function SmartCartApp() {
                 onRemoveFromWeeklyMenu={handleRemoveFromWeeklyMenu}
                 onToggleCardDetails={handleToggleCardDetails}
                 recipeLoadingMeal={recipeLoadingMeal}
+                measuredMealKeys={measuredMealKeys}
+                onReviewPantry={()=>navigateToStage("pantry")}
                 savedDesserts={savedDesserts}
                 weeklyMenu={weeklyMenu}
                 onScheduleMeal={handleScheduleMeal} onManageSchedule={meal=>setMealToSchedule({meal,fromVault:false,editing:true})}
               />
-            </section>
+            </PlannerPanel>
 
-            <section
-              className={`min-w-0 py-4 ${
-                activeMobileTab === "vault" ? `block ${mobileTabs[4].panelClass}` : "hidden"
-              }`}
-            >
+            <PlannerPanel view="vault" active={activeView === "vault"}>
             <SmartCartLibrarySections
                 {...firstUseGuidance.propsFor("vault")}
               archivedMeals={archivedMeals}
@@ -2575,158 +2809,7 @@ export function SmartCartApp() {
               waitlistEmail={waitlistEmail}
               waitlistStatus={waitlistStatus}
             />
-          </section>
-        </div>
-
-        <div className={activeMobileTab === "week" ? "block py-4 md:hidden" : "hidden"}>{weekDashboard}</div>
-        <div className="hidden md:block">
-          <div id="desktop-week" className="mb-8 scroll-mt-8">{weekDashboard}</div>
-          <div id="desktop-plan" className="scroll-mt-8" />
-          <SmartCartContextForm
-              key={planOwner}
-              step={ownedPlanning?.step ?? 0}
-              canQuickReview={ownedPlanning?.returning}
-              onStepChange={(step) => setPlanning(current => current?.owner === planOwner ? { ...current, step } : current)}
-              adventureLevelOptions={adventureLevelOptions}
-              pantryEntries={pantryEntries}
-              onPantryEntriesChange={changePantryEntries}
-              pantryRequirements={pantryRequirements}
-              equipmentOptions={equipmentOptions}
-              featureError={validationError || requestError || generation.message}
-              formState={formState}
-              isLoading={isLoading}
-              onBudgetChange={budget => setFormState(current => ({ ...current, budget }))}
-              onCuisinePreferenceChange={cuisinePreference => setFormState(current => ({ ...current, cuisinePreference }))}
-              onDietChange={diet => setFormState(current => ({ ...current, diet }))}
-              onHouseholdSizeChange={householdSize => setFormState(current => ({ ...current, householdSize }))}
-              onMealSourceModeChange={mealSourceMode => setFormState(current => ({ ...current, mealSourceMode }))}
-              onIncludeDessertChange={includeDessert => setFormState(current => ({ ...current, includeDessert }))}
-              onMustHaveIngredientChange={mustHaveIngredient => setFormState(current => ({ ...current, mustHaveIngredient }))}
-              onAvoidIngredientsChange={avoidIngredients => setFormState(current => ({ ...current, avoidIngredients }))}
-              onPrepTimeChange={prepTime => setFormState(current => ({ ...current, prepTime }))}
-              onToggleEquipment={equipment => setFormState(current => ({
-                ...current, availableEquipment: current.availableEquipment.includes(equipment)
-                  ? current.availableEquipment.filter(item => item !== equipment)
-                  : [...current.availableEquipment, equipment],
-              }))}
-              onToggleFeatureLevel={adventureLevel => setFormState(current => ({ ...current, adventureLevel }))}
-              onClearForm={handleClearForm}
-              onSubmit={handleSubmit}
-              pantryQuickSelectOptions={pantryQuickSelectOptions}
-              prepTimeOptions={prepTimeOptions}
-              userPlan={userPlan}
-            />
-          <section className="mt-10 pb-16">
-            {generationFailureNotice}
-            {generatedPlan ? (
-              <div id="desktop-meals" className="grid scroll-mt-8 grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                {generationHandoff}
-                <SmartCartMealSections
-                  cuisinePreference={formState.cuisinePreference}
-                  expandedDetailCards={expandedDetailCards}
-                  generatedPlan={generatedPlan}
-                  householdSize={Number(formState.householdSize) || 2}
-                  onArchiveMeal={handleArchiveMeal}
-                  onReplaceDessert={handleReplaceDessert}
-                  onReplaceMeal={handleReplaceMeal}
-                  onSaveToWeeklyMenu={handleSaveToWeeklyMenu}
-                  onToggleCardDetails={handleToggleCardDetails}
-                  onToggleDessertSave={handleToggleDessertSave}
-                  replacingDessertKey={replacingDessertKey}
-                  replacingMealKey={replacingMealKey}
-                  savedDessertKeys={savedDessertKeys}
-                  savedMealKeys={savedMealKeys}
-                  userPlan={userPlan}
-                  userId={safeTrim(user?.id)}
-                  weeklyMenu={weeklyMenu}
-                />
-                <div id="desktop-shop" className="scroll-mt-8 lg:col-span-4">
-                {grocerySidebar}
-                </div>
-              </div>
-            ) : (
-              <div id="desktop-meals" className="scroll-mt-8 rounded-[2rem] border border-dashed border-pine/20 bg-white/40 p-10 text-center text-ink/60">
-                <p className="font-display text-2xl text-ink">Your generated plan will appear here</p>
-                <p className="mt-3 text-sm leading-7">
-                  Select your preferences and pantry items above to get started.
-                </p>
-              </div>
-            )}
-            {!generatedPlan && hasShoppingSurfaceContent ? <div id="desktop-shop" className="mt-8 scroll-mt-8">{grocerySidebar}</div> : null}
-            <div id="desktop-cook" className="mt-8 scroll-mt-8">
-              <SmartCartCookSections
-                {...firstUseGuidance.propsFor("cook")}
-                expandedDetailCards={expandedDetailCards}
-                onArchiveMeal={handleArchiveMeal}
-                onGetRecipe={handleGetRecipe}
-                onRemoveFromWeeklyMenu={handleRemoveFromWeeklyMenu}
-                onToggleCardDetails={handleToggleCardDetails}
-                recipeLoadingMeal={recipeLoadingMeal}
-                savedDesserts={savedDesserts}
-                weeklyMenu={weeklyMenu}
-                onScheduleMeal={handleScheduleMeal} onManageSchedule={meal=>setMealToSchedule({meal,fromVault:false,editing:true})}
-              />
-            </div>
-            <div id="desktop-vault" className="scroll-mt-8" />
-            <SmartCartLibrarySections
-                {...firstUseGuidance.propsFor("vault")}
-              archivedMeals={archivedMeals}
-              cloudSyncMessage={cloudSyncMessage}
-              expandedDetailCards={expandedDetailCards}
-              formatCardEyebrow={formatCardEyebrow}
-              isSaving={isSaving || cloudLoadingUser === user?.id}
-              saveStatus={saveStatus}
-              isVaultOpen={isVaultOpen}
-              isVaultLoading={isVaultLoading}
-              vaultLoadError={vaultLoadError}
-              onRetryVault={loadArchivedMeals}
-              onGetRecipe={handleGetRecipe}
-              onPermanentDelete={handlePermanentDelete}
-              onRestoreMeal={handleRestoreMeal}
-              onSaveSession={saveSessionToCloud}
-              onToggleCardDetails={handleToggleCardDetails}
-              onToggleVaultOpen={() => setIsVaultOpen(!isVaultOpen)}
-              onWaitlistEmailChange={setWaitlistEmail}
-              onWaitlistSubmit={handleWaitlistSubmit}
-              recipeLoadingMeal={recipeLoadingMeal}
-              userPlan={userPlan}
-              userSignedIn={Boolean(user)}
-              vaultLimit={FREE_VAULT_LIMIT}
-              waitlistEmail={waitlistEmail}
-              waitlistStatus={waitlistStatus}
-            />
-          </section>
-        </div>
-      </div>
-
-      <nav aria-label="Main navigation" className="fixed inset-x-0 bottom-0 z-50 border-t border-pine/15 bg-cream pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_24px_rgba(23,75,60,0.08)] md:hidden">
-        <div className="mx-auto grid max-w-2xl grid-cols-6 px-1">
-          {[mobileTabs[5], ...mobileTabs.slice(0, 5)].map((tab) => {
-            const isActive = activeMobileTab === tab.id;
-            return <button
-              key={tab.id}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-16 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[0.7rem] font-semibold ${isActive ? "text-pine" : "text-ink/70"}`}
-              onClick={() => navigateToStage(tab.id)}
-              type="button"
-            >
-              <span className={`flex h-7 w-10 items-center justify-center rounded-full ${isActive ? "bg-pine text-white" : ""}`}><MobileTabIcon tab={tab.id} className="h-4 w-4" /></span>
-              <span>{tab.shortLabel}</span>
-            </button>;
-          })}
-        </div>
-      </nav>
-
-      <SmartCartRecipeModal
-        diet={formState.diet}
-        userId={safeTrim(user?.id)}
-        onCooked={activeRecipeMeal && [...weeklyMenu, ...savedDesserts].some(meal => meal.day === activeRecipeMeal.day && meal.name === activeRecipeMeal.name) ? () => { closeRecipeModal(); void handleRemoveFromWeeklyMenu(activeRecipeMeal); } : undefined}
-        activeRecipe={activeRecipe}
-        activeRecipeMeal={activeRecipeMeal}
-        onClose={closeRecipeModal}
-        recipeError={recipeError}
-        recipeLoadingMeal={recipeLoadingMeal}
-      />
-    </main>
+          </PlannerPanel>
+      </PlannerShell>
   );
 }

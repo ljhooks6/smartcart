@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {fixture,root,browser,activated,free,plus,paid,admin} from './helpers/beta-onboarding-fixture.mjs';
+import {loader,withEnv} from './helpers/load-ts.mjs';
 const migration=readFileSync('supabase/migrations/20261019045435_pantry_quantity_accounting.sql','utf8');
 async function setup(){const db=await fixture();await root(db);await db.exec(`
  alter table smartcart_subscriptions add column user_id uuid,add column provider text,add column provider_subscription_id text,add column current_period_end timestamptz;
@@ -28,3 +29,39 @@ test('temporary Plus expiry blocks quantity writes, keeps records and stored pla
 
 
 test('new save function preserves the existing invitation-only product gate',async()=>{const db=await setup();try{await db.exec(migration);await browser(db,paid);await save(db,[{name:'Rice',quantity:2,unit:'cup'}]);await root(db);const before=await baseline(db);await db.exec('update beta_access_configuration set enabled=true');await browser(db,free);await assert.rejects(save(db,null),/Active beta or preserved product access required/);await browser(db,paid);assert.equal((await db.query('select quantity from pantry_inventory')).rows[0].quantity,'2');await save(db,null);await root(db);assert.deepEqual(await baseline(db),before);}finally{await db.close();}});
+
+test("week and Vault retain signed recipe identity without any generation table, preserving RLS and the original JSON",()=>withEnv({MEALCADDIE_RECIPE_KEYS:"local:"+"d".repeat(64)},async()=>{
+ const db=await setup();
+ try {
+  await root(db);
+  await db.exec(migration);
+  // The earlier deployed migration adds this existing archive column. The
+  // minimal onboarding test fixture initially models its original schema.
+  await db.exec("alter table archived_meals add column recipe_data jsonb");
+  const meal={name:"Same title",description:"Synthetic dinner",servings:2,ingredients:[{name:"Cooked chickpeas",amount:"1 cup"}]};
+  const {issueRecipeProof,resolveRecipeProof}=loader()("lib/recipe-provenance.ts");
+  const owner="user:"+paid;
+  const recipeProof=issueRecipeProof(owner,meal,{origin:"generated",mode:"pantry-only",diet:"No preference",avoidIngredients:"",equipment:["Stovetop"],maximumMinutes:45});
+  const saved={...meal,recipeProof,recipeMode:"pantry-only",scheduledDay:"Monday"};
+  await browser(db,paid);
+  await save(db,null,[{meal_title:meal.name,type:"dinner",recipe_data:saved}]);
+  const week=(await db.query("select recipe_data from weekly_menus")).rows[0].recipe_data;
+  await db.query("insert into archived_meals(user_id,name,recipe_data) values($1,$2,$3::jsonb)",[paid,meal.name,JSON.stringify(week)]);
+  const vault=(await db.query("select recipe_data from archived_meals")).rows[0].recipe_data;
+  assert.deepEqual(vault,saved);
+  assert.equal(resolveRecipeProof(owner,vault.recipeProof,vault).mode,"pantry-only");
+  assert.equal(resolveRecipeProof("user:"+free,vault.recipeProof,vault),null);
+  await browser(db,free);
+  assert.equal((await db.query("select recipe_data from archived_meals")).rows.length,0);
+  assert.equal((await db.query("select recipe_data from weekly_menus")).rows.length,0);
+  await browser(db,paid);
+  await db.query("delete from archived_meals where user_id=$1",[paid]);
+  await save(db,null,[]);
+  assert.equal((await db.query("select recipe_data from archived_meals")).rows.length,0);
+  const historical=(await db.query("select recipe_data,status from weekly_menus")).rows[0];
+  assert.equal(historical.status,"archived");
+  assert.deepEqual(historical.recipe_data,saved);
+  await db.query("delete from weekly_menus where user_id=$1",[paid]);
+  assert.equal((await db.query("select recipe_data from weekly_menus")).rows.length,0);
+ } finally { await db.close(); }
+}));

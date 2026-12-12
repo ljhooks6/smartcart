@@ -5,10 +5,13 @@ import { requireAgreements } from "@/lib/legal-agreements";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { generationIdentity } from "@/lib/generation-identity";
-import { generationRequestSchema } from "@/lib/generation-request";
+import { generationRequestSchema, type GenerationRecovery } from "@/lib/generation-request";
 import { publicGenerationJob, readGenerationJob, reserveGenerationJob } from "@/lib/generation-jobs";
 import { dispatchGenerationJob } from "@/lib/generation-dispatch";
 import { optionalMealPauseResponse } from "@/lib/meal-availability";
+import { householdRequestCheck } from "@/lib/household-restrictions-server";
+import { measuredPantry, pantryQuantityMessage } from "@/lib/pantry-plan-quantities";
+import { recipeSigningAvailable } from "@/lib/recipe-provenance";
 
 export const maxDuration = 30;
 export const dynamic = "force-dynamic";
@@ -35,6 +38,12 @@ export async function POST(request: Request) {
   try {
     const identity = await generationIdentity(request);
     if ("status" in identity) return reply({ error: identity.error }, identity.status);
+    const household = await householdRequestCheck(identity.userId, input.data, true);
+    if (household.response) return household.response;
+    if (input.data.mealSourceMode === "pantry-only") {
+      if (!measuredPantry(input.data).length) return reply({ code: "PANTRY_MEASUREMENT_REQUIRED", error: pantryQuantityMessage }, 422, identity.cookie);
+      if (!recipeSigningAvailable()) return reply({ code: "RECIPE_VERIFICATION_UNAVAILABLE", error: "Pantry Only verification is temporarily unavailable. Your pantry and saved plans are unchanged." }, 503, identity.cookie);
+    } else delete input.data.pantryInventory;
     const reservation = await reserveGenerationJob(identity, key.data, input.data);
     if (reservation.code) {
       if (reservation.code === "conflict") return reply({ error: "This request already belongs to different planning preferences." }, 409, identity.cookie);
@@ -59,6 +68,16 @@ export async function GET(request: Request) {
     if ("status" in identity) return reply({ error: identity.error }, identity.status);
     const job = await readGenerationJob(identity.owner, id || undefined);
     if (id && !job) return reply({ error: "Planning request not found." }, 404, identity.cookie);
+    if (job) {
+      const household = await householdRequestCheck(identity.userId, job.input, job.status !== "completed");
+      if (household.response) {
+        if (household.response.status !== 409 && household.response.status !== 422) return household.response;
+        const { code } = await household.response.json();
+        const recovery: GenerationRecovery = { jobId: job.id, status: job.status };
+        // This response identifies the owner's job without returning its inputs or output.
+        return reply({ code, recovery, retryable: false }, household.response.status, identity.cookie);
+      }
+    }
     if (job?.status === "queued") {
       try { await dispatchGenerationJob(job.id); } catch { /* Retry on a later poll. */ }
     }

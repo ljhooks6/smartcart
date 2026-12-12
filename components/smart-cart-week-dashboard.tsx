@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 import { getMealKind, mealKindLabel } from "../lib/meal-types";
-import { sortScheduledMeals } from "../lib/meal-schedule";
+import { cookingDays, normalizeCookingDay, sortScheduledMeals } from "../lib/meal-schedule";
 
 type WeekMeal = { day: string; name: string; scheduledDay?: string };
 type Props = {
@@ -40,10 +40,11 @@ export function SmartCartWeekDashboard({ dinners, desserts, cookedCount, grocery
     : nextStage === "meals" ? "Choose what you want to cook. We’ll build the list around your picks."
     : "Start with what’s in your kitchen, your budget, and a little inspiration.";
   const menu = sortScheduledMeals([...dinners.map(meal => ({ ...meal, kind: mealKindLabel(getMealKind(meal)) })), ...desserts.map(meal => ({ ...meal, kind: "Sweet Treat" }))]);
+  const unscheduled = menu.filter(meal => !normalizeCookingDay(meal.scheduledDay));
 
   return (
     <section aria-labelledby={titleId} className="md:rounded-[2rem] md:border md:border-pine/15 md:bg-[#fffdf8] md:p-8 md:shadow-xl">
-      <h1 id={titleId} className="sr-only md:not-sr-only md:mb-6 md:font-display md:text-4xl md:text-ink">Your Week</h1>
+      <h2 id={titleId} className="sr-only">Weekly overview</h2>
       <div className="rounded-3xl bg-pine p-5 text-white sm:p-6">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-apricot">Next up</p>
         <h2 className="mt-3 font-display text-3xl leading-tight">{nextTitle}</h2>
@@ -63,18 +64,27 @@ export function SmartCartWeekDashboard({ dinners, desserts, cookedCount, grocery
         <p className={`mt-1 text-xs leading-5 ${overBudget ? "font-semibold text-red-700" : "text-ink/70"}`}>{pricingIncomplete ? "Package prices are unavailable. Confirm sizes and store prices before comparing the list with your budget." : overBudget ? "Above your budget. Review your meals or shopping list." : "Approximate prices; household extras are excluded."}</p>
       </div> : null}
 
-      {readyCount > 0 ? <div className="mt-5">
+      <div className="mt-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-display text-xl text-ink">This week’s meals</h2>
-          <button type="button" onClick={() => onNavigate("cook")} className="min-h-11 shrink-0 text-sm font-semibold text-pine underline underline-offset-4">View all {readyCount}</button>
+          {readyCount > 0 ? <button type="button" onClick={() => onNavigate("cook")} className="min-h-11 shrink-0 text-sm font-semibold text-pine underline underline-offset-4">Open Cook</button> : null}
         </div>
-        <ul className="mt-2 divide-y divide-stone-200">
-          {menu.slice(0, 2).map((meal, index) => <li key={`${meal.kind}-${meal.day}-${meal.name}-${index}`} className="py-3">
-            <p className="inline-flex rounded-full bg-sage/40 px-2 py-0.5 text-xs font-semibold text-pine">{meal.scheduledDay ? `${meal.scheduledDay} · ` : ""}{meal.kind}</p>
-            <p className="mt-1 text-sm leading-6 text-ink">{meal.name}</p>
-          </li>)}
-        </ul>
-      </div> : null}
+        <ol className="mt-2 grid gap-2 min-[520px]:grid-cols-2 xl:grid-cols-4">
+          {cookingDays.map(day => {
+            const meals = menu.filter(meal => normalizeCookingDay(meal.scheduledDay) === day);
+            return <li key={day} className="min-w-0 break-words rounded-xl border border-pine/15 bg-white px-3 py-2">
+              <h3 className="font-semibold text-pine">{day}</h3>
+              {meals.length ? <ul className="mt-1 space-y-1 text-sm">
+                {meals.map((meal, index) => <li key={`${meal.kind}-${meal.name}-${index}`}>{meal.name} <span className="text-ink/65">· {meal.kind}</span></li>)}
+              </ul> : <p className="mt-1 text-sm text-ink/65">Nothing scheduled</p>}
+            </li>;
+          })}
+        </ol>
+        {unscheduled.length ? <div className="mt-3 rounded-xl border border-pine/15 px-3 py-2">
+          <h3 className="font-semibold text-pine">Unscheduled meals</h3>
+          <ul className="mt-1 space-y-1 text-sm">{unscheduled.map((meal, index) => <li key={`${meal.kind}-${meal.name}-${index}`}>{meal.name} <span className="text-ink/65">· {meal.kind}</span></li>)}</ul>
+        </div> : null}
+      </div>
 
       <button type="button" onClick={() => onNavigate("vault")} className="mt-4 flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-orange-200 bg-orange-100 px-4 py-3 text-left text-sm text-ink hover:bg-orange-200">
         <span className="font-semibold">Your saved favorites</span><span className="text-pine">{vaultCount} recipes <span aria-hidden="true">→</span></span>

@@ -10,7 +10,7 @@ function loader(mocks) {
   const cache=new Map();
   function load(file) {
     if(cache.has(file))return cache.get(file);
-    const module={exports:{}};
+    const moduleRecord={exports:{}};
     const source=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
     function resolve(name) {
       for(const [key,value] of Object.entries(mocks))if(name===key||name.endsWith('/'+key))return value;
@@ -18,7 +18,7 @@ function loader(mocks) {
       if(name.startsWith('@/')||name.startsWith('.'))return load((name.startsWith('@/')?path.join(root,name.slice(2)):path.resolve(path.dirname(file),name))+(name.endsWith('.ts')?'':'.ts'));
       return require(name);
     }
-    new Function('require','module','exports',source)(resolve,module,module.exports);cache.set(file,module.exports);return module.exports;
+    new Function('require','module','exports',source)(resolve,moduleRecord,moduleRecord.exports);cache.set(file,moduleRecord.exports);return moduleRecord.exports;
   }
   return load;
 }
@@ -28,7 +28,7 @@ const request=(body=input,headers={})=>new Request('http://local.test/api/genera
 test('job API verifies identity; body flags cannot upgrade, quota comes from server, data is private',async()=>{
   process.env.SUPABASE_SERVICE_ROLE_KEY='test-only';
   const reservations=[],published=[];
-  const admin={auth:{getUser:async token=>({data:{user:token==='invalid'?null:{id:'real-owner'}},error:token==='invalid'?{status:401}:null})},from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan:'free'},error:null})})})})};
+  const admin={auth:{admin:{getUserById:async id=>({data:{user:{id,user_metadata:{}}},error:null})},getUser:async token=>({data:{user:token==='invalid'?null:{id:'real-owner'}},error:token==='invalid'?{status:401}:null})},from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan:'free'},error:null})})})})};
   const job={id:randomUUID(),status:'queued',input,owner_key:'real-owner',quota_key:'private',created_at:'now',updated_at:'now',result:null,error:null};
   const load=loader({'supabase-admin':{getSupabaseAdminClient:()=>admin},'generation-jobs':{
     reserveGenerationJob:async(identity,key,body)=>{reservations.push({identity,key,body});return {job,reused:false};},
@@ -46,7 +46,7 @@ test('job API verifies identity; body flags cannot upgrade, quota comes from ser
 
 test('saved reservation survives publish failure; quota and malformed input never dispatch',async()=>{
   const job={id:randomUUID(),status:'queued',input};let published=0;let code;
-  const load=loader({'generation-identity':{generationIdentity:async()=>({owner:'user:one',quota:'user:one',userId:'one',plan:'plus',cookie:null})},'generation-jobs':{
+  const load=loader({'household-restrictions-server':{householdRequestCheck:async()=>({snapshot:{revision:'null'},response:null})},'generation-identity':{generationIdentity:async()=>({owner:'user:one',quota:'user:one',userId:'one',plan:'plus',cookie:null})},'generation-jobs':{
     reserveGenerationJob:async()=>code?{code,limit:20,resetAt:new Date(Date.now()+3600000).toISOString()}:{job},publicGenerationJob:j=>j,
   },'generation-dispatch':{dispatchGenerationJob:async()=>{published++;throw Error('unavailable');}}});
   const {POST}=load(path.join(root,'app/api/generate-list/route.ts'));
@@ -73,7 +73,7 @@ test('worker reads fresh membership and duplicate deliveries do not produce dupl
   const load=loader({'generation-jobs':{
     claimGenerationJob:async()=>{if(state==='running')return {code:'busy'};if(state==='completed')return {code:'done'};state='running';return {job};},
     finishGenerationJob:async(j,status,result,error,usage)=>{state=status;finished.push({status,result,error,usage});},
-  },'supabase-admin':{getSupabaseAdminClient:()=>({from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan:'free'},error:null})})})})})},
+  },'supabase-admin':{getSupabaseAdminClient:()=>({auth:{admin:{getUserById:async id=>({data:{user:{id,user_metadata:{}}},error:null})}},from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{plan:'free'},error:null})})})})})},
   'meal-generation':{generateMealPlan:async(body,plan,onUsage)=>{calls++;assert.equal(plan,'free');await new Promise(r=>setTimeout(r,20));onUsage({durationMs:20});return Response.json({meals:[],desserts:[]});}}});
   const {processGenerationJob}=load(path.join(root,'lib/generation-worker.ts'));
   const results=await Promise.allSettled([processGenerationJob(job.id),processGenerationJob(job.id)]);

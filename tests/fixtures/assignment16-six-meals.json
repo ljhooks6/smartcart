@@ -1,0 +1,276 @@
+[
+  {
+    "name": "Black Bean and Rice Skillet",
+    "servings": 2,
+    "prep_time_minutes": 40,
+    "ingredients": [
+      {
+        "name": "Rice",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Black beans",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Onions",
+        "amount": "1 each"
+      },
+      {
+        "name": "Garlic cloves",
+        "amount": "2 clove"
+      },
+      {
+        "name": "Tomatoes",
+        "amount": "1 each"
+      },
+      {
+        "name": "Carrots",
+        "amount": "1 each"
+      },
+      {
+        "name": "Olive oil",
+        "amount": "1 tbsp"
+      },
+      {
+        "name": "Salt",
+        "amount": "0.5 tsp"
+      },
+      {
+        "name": "Black pepper",
+        "amount": "0.25 tsp"
+      },
+      {
+        "name": "Water",
+        "amount": "2 cup"
+      }
+    ]
+  },
+  {
+    "name": "Chickpea Tomato Stew",
+    "servings": 2,
+    "prep_time_minutes": 45,
+    "ingredients": [
+      {
+        "name": "Chickpeas",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Tomatoes",
+        "amount": "2 each"
+      },
+      {
+        "name": "Onions",
+        "amount": "1 each"
+      },
+      {
+        "name": "Carrots",
+        "amount": "1 each"
+      },
+      {
+        "name": "Garlic cloves",
+        "amount": "2 clove"
+      },
+      {
+        "name": "Olive oil",
+        "amount": "1 tbsp"
+      },
+      {
+        "name": "Salt",
+        "amount": "0.5 tsp"
+      },
+      {
+        "name": "Black pepper",
+        "amount": "0.25 tsp"
+      },
+      {
+        "name": "Water",
+        "amount": "1.5 cup"
+      }
+    ]
+  },
+  {
+    "name": "Vegetable Chickpea Stir-Fry",
+    "servings": 2,
+    "prep_time_minutes": 35,
+    "ingredients": [
+      {
+        "name": "Chickpeas",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Rice",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Carrots",
+        "amount": "1 each"
+      },
+      {
+        "name": "Onions",
+        "amount": "1 each"
+      },
+      {
+        "name": "Tomatoes",
+        "amount": "1 each"
+      },
+      {
+        "name": "Garlic cloves",
+        "amount": "2 clove"
+      },
+      {
+        "name": "Olive oil",
+        "amount": "1 tbsp"
+      },
+      {
+        "name": "Salt",
+        "amount": "0.5 tsp"
+      },
+      {
+        "name": "Black pepper",
+        "amount": "0.25 tsp"
+      },
+      {
+        "name": "Water",
+        "amount": "2 cup"
+      }
+    ]
+  },
+  {
+    "name": "Simple Bean and Vegetable Soup",
+    "servings": 2,
+    "prep_time_minutes": 50,
+    "ingredients": [
+      {
+        "name": "Black beans",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Rice",
+        "amount": "0.5 cup"
+      },
+      {
+        "name": "Carrots",
+        "amount": "2 each"
+      },
+      {
+        "name": "Onions",
+        "amount": "1 each"
+      },
+      {
+        "name": "Tomatoes",
+        "amount": "1 each"
+      },
+      {
+        "name": "Garlic cloves",
+        "amount": "2 clove"
+      },
+      {
+        "name": "Olive oil",
+        "amount": "1 tbsp"
+      },
+      {
+        "name": "Salt",
+        "amount": "0.5 tsp"
+      },
+      {
+        "name": "Black pepper",
+        "amount": "0.25 tsp"
+      },
+      {
+        "name": "Water",
+        "amount": "3 cup"
+      }
+    ]
+  },
+  {
+    "name": "Chickpea and Carrot Rice Pilaf",
+    "servings": 2,
+    "prep_time_minutes": 40,
+    "ingredients": [
+      {
+        "name": "Rice",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Chickpeas",
+        "amount": "1 cup"
+      },
+      {
+        "name": "Carrots",
+        "amount": "1 each"
+      },
+      {
+        "name": "Onions",
+        "amount": "1 each"
+      },
+      {
+        "name": "Garlic cloves",
+        "amount": "2 clove"
+      },
+      {
+        "name": "Olive oil",
+        "amount": "1 tbsp"
+      },
+      {
+        "name": "Salt",
+        "amount": "0.5 tsp"
+      },
+      {
+        "name": "Black pepper",
+        "amount": "0.25 tsp"
+      },
+      {
+        "name": "Water",
+        "amount": "2 cup"
+      }
+    ]
+  },
+  {
+    "name": "Hearty Tomato and Bean Ragout",
+    "servings": 2,
+    "prep_time_minutes": 45,
+    "ingredients": [
+      {
+        "name": "Black beans",
+        "amount": "0.5 cup"
+      },
+      {
+        "name": "Chickpeas",
+        "amount": "0.5 cup"
+      },
+      {
+        "name": "Tomatoes",
+        "amount": "1 each"
+      },
+      {
+        "name": "Onions",
+        "amount": "1 each"
+      },
+      {
+        "name": "Carrots",
+        "amount": "1 each"
+      },
+      {
+        "name": "Garlic cloves",
+        "amount": "2 clove"
+      },
+      {
+        "name": "Olive oil",
+        "amount": "1 tbsp"
+      },
+      {
+        "name": "Salt",
+        "amount": "0.5 tsp"
+      },
+      {
+        "name": "Black pepper",
+        "amount": "0.25 tsp"
+      },
+      {
+        "name": "Water",
+        "amount": "1.5 cup"
+      }
+    ]
+  }
+]

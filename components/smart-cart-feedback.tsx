@@ -1,4 +1,6 @@
 "use client";
+import {useRef} from "react";
+import {SmartCartDialog} from "./smart-cart-dialog";
 
 type ToastTone = "success" | "error" | "info";
 
@@ -12,6 +14,7 @@ type SmartCartFeedbackProps = {
   confirmOptOutChecked?: boolean;
   confirmOptOutLabel?: string;
   confirmOpen: boolean;
+  confirmBusy?: boolean;
   confirmTitle: string;
   onCancelConfirm: () => void;
   onConfirm: () => void;
@@ -36,6 +39,7 @@ export function SmartCartFeedback({
   confirmOptOutChecked = false,
   confirmOptOutLabel,
   confirmOpen,
+  confirmBusy=false,
   confirmTitle,
   onCancelConfirm,
   onConfirm,
@@ -43,6 +47,8 @@ export function SmartCartFeedback({
   toastMessage,
   toastTone,
 }: SmartCartFeedbackProps) {
+  const submitted=useRef(false);
+  if(!confirmOpen)submitted.current=false;
   return (
     <>
       {undoMessage || toastMessage ? (
@@ -73,15 +79,12 @@ export function SmartCartFeedback({
         </div>
       ) : null}
 
-      {confirmOpen ? (
-        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-ink/45 px-4 py-6 backdrop-blur-sm sm:items-center">
-          <div className="w-full max-w-md rounded-[1.75rem] border border-stone-200 bg-white p-5 shadow-2xl">
-            <p className="font-display text-2xl text-ink">{confirmTitle}</p>
-            <p className="mt-3 text-sm leading-6 text-ink/70">{confirmBody}</p>
+      <SmartCartDialog open={confirmOpen} title={confirmTitle} description={confirmBody} busy={confirmBusy} onClose={onCancelConfirm}>
             {confirmOptOutLabel && onToggleConfirmOptOut ? (
               <label className="mt-4 flex items-start gap-3 rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-ink/75">
                 <input
                   checked={confirmOptOutChecked}
+                  disabled={confirmBusy}
                   className="mt-1 h-4 w-4 rounded border-pine/30 text-pine focus:ring-pine"
                   onChange={onToggleConfirmOptOut}
                   type="checkbox"
@@ -91,6 +94,8 @@ export function SmartCartFeedback({
             ) : null}
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:justify-end">
               <button
+                data-dialog-initial-focus
+                disabled={confirmBusy}
                 className="rounded-full border border-stone-200 px-4 py-3 text-sm font-semibold text-ink transition hover:bg-stone-100"
                 onClick={onCancelConfirm}
                 type="button"
@@ -98,16 +103,15 @@ export function SmartCartFeedback({
                 {confirmCancelLabel}
               </button>
               <button
+                disabled={confirmBusy}
                 className="rounded-full bg-orange-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-orange-600"
-                onClick={onConfirm}
+                onClick={()=>{if(submitted.current||confirmBusy)return;submitted.current=true;onConfirm();}}
                 type="button"
               >
                 {confirmConfirmLabel}
               </button>
             </div>
-          </div>
-        </div>
-      ) : null}
+      </SmartCartDialog>
     </>
   );
 }

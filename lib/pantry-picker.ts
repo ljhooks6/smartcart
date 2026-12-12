@@ -3,6 +3,21 @@ import { searchPantry, type PantryEntry } from "./pantry.ts";
 import { catalogSuggestion, isExactIngredientMatch } from "./ingredient-search.ts";
 
 export const PANTRY_PAGE_SIZE = 12;
+export type PantryAmountFilter = "all" | "measured" | "unknown";
+
+export function matchesPantryAmount(filter: PantryAmountFilter, entry: PantryEntry) {
+  return filter === "all" || (entry.quantity === undefined) === (filter === "unknown");
+}
+
+// This is a label from the saved name. It never changes ingredient identity.
+export function pantryFormLabel(name: string) {
+  if (/\b(cans? of|canned|tinned)\b/i.test(name)) return "Canned";
+  if (/\buncooked\b/i.test(name)) return "Uncooked";
+  if (/\b(dry|dried)\b/i.test(name)) return "Dry";
+  if (/\bcooked\b/i.test(name)) return "Cooked";
+  if (/\bfrozen\b/i.test(name)) return "Frozen";
+  return null;
+}
 
 // UI grouping only: use the same identity as storage and grocery calculations.
 // Similar names must not imply matching dietary formulations.
@@ -29,7 +44,11 @@ export function pantryPickerMatches(entries: PantryEntry[], options: Record<stri
 }
 
 export function pantrySummary(entry: PantryEntry) {
-  const amount = entry.quantity === undefined ? "Amount unknown" : formatQuantity({ value: entry.quantity, unit: entry.unit || "each" });
+  const amount = pantryAmountLabel(entry);
   const status = { owned: "Have some", stocked: "Have some", low: "Running low", restock: "Need to buy" }[entry.status];
   return [amount, status].filter(Boolean).join(" · ");
+}
+
+export function pantryAmountLabel(entry: PantryEntry) {
+  return entry.quantity === undefined ? "Amount unknown" : formatQuantity({ value: entry.quantity, unit: entry.unit || "each" });
 }

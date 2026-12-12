@@ -4,6 +4,7 @@ export type WeekDraft<Meal> = {
   desserts: Meal[];
   pantry: string[];
   pantryEntries?:unknown[];
+  pantryRevision?: number;
   dirty: boolean;
 };
 

@@ -141,14 +141,17 @@ export async function saveWeekToCloud(
   userId: string,
   weeklyMenuRows: Array<Record<string, unknown>>,
   pantryItems: string[] | Array<Record<string,unknown>> | null,
+  pantryRevision?: number,
 ) {
   if (!userId) {
     return;
   }
 
-  const { error } = await supabase.rpc("save_mealcaddie_week", {
+  const { data, error } = await supabase.rpc(pantryRevision === undefined ? "save_mealcaddie_week" : "save_mealcaddie_week_revision", {
     meals: weeklyMenuRows,
     pantry: pantryItems,
+    ...(pantryRevision===undefined ? {} : {expected_revision:pantryRevision}),
   });
   if (error) throw error;
+  return typeof data==="number" ? data : undefined;
 }

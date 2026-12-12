@@ -4,9 +4,10 @@ import { useId, useState } from "react";
 import type { GroceryListItem } from "../lib/grocery-list";
 import type { PantryAnswer } from "../lib/shopping-progress";
 
-export function SmartCartPantryCheck({ items, onAnswer }: {
+export function SmartCartPantryCheck({ items, onAnswer, onOpenPantry }: {
   items: GroceryListItem[];
   onAnswer: (item: GroceryListItem, answer: PantryAnswer) => void;
+  onOpenPantry?: () => void;
 }) {
   const id = useId();
   const [mode, setMode] = useState<"quick" | "all" | "skip">("quick");
@@ -27,14 +28,16 @@ export function SmartCartPantryCheck({ items, onAnswer }: {
       <p className="text-sm">Quick pantry check · Optional. These ingredients stay separate from purchases until you decide.</p>
       {questions.map(item => <fieldset key={item.item_key} className="min-w-0 space-y-2 rounded-xl bg-white p-3">
         <legend className="break-words px-1 text-sm font-semibold text-pine">{item.name}</legend>
-        <p className="break-words text-sm">{item.pantry_question === "low"
+        <p className="break-words text-sm">{item.pantry_only_requirement
+          ? `Pantry Only needs ${item.needed_amount} of ${item.name}. Check the measured amount and preparation form in Pantry.`
+          : item.pantry_question === "low"
           ? `You’re running low on ${item.name}. Your selected meals use ${item.needed_amount}. You may need more.`
           : item.review_required
             ? `Check the ingredient or quantity for ${item.name} in your recipes.`
             : `Your selected meals need ${item.needed_amount} of ${item.name}. Do you have enough?`}</p>
         {item.pantry_question === "incompatible" && item.pantry_note ? <p className="text-sm">{item.pantry_note}</p> : null}
         <div className="flex flex-wrap gap-2">
-          {([
+          {item.pantry_only_requirement ? onOpenPantry && <button type="button" className={button} onClick={onOpenPantry}>Open Pantry</button> : ([
             ["enough", "Yes, I have enough"], ["buy", "No, add it to my shopping list"], ["later", "I’m not sure — check later"],
           ] as const).filter(([answer]) => answer !== "enough" || !item.review_required).map(([answer, label]) =>
             <button type="button" key={answer} className={button} onClick={event => {

@@ -6,6 +6,7 @@ import { SmartCartMealActions } from "./smart-cart-meal-actions";
 import { getMealKind, mealKindLabel, hasRoomForMeal } from "../lib/meal-types";
 import type { SmartCartPlan } from "@/lib/smart-cart-membership";
 import { mealMatchesCuisinePreference } from "@/lib/meal-request-normalization";
+import { mealVersionKey, type RecipeSourceMetadata } from "../lib/recipe-ingredients";
 
 type IngredientItem = {
   name: string;
@@ -13,7 +14,7 @@ type IngredientItem = {
   price?: number;
 };
 
-type MealPlanItem = {
+type MealPlanItem = RecipeSourceMetadata & {
   dbId?: number | string;
   user_id: string;
   day: string;
@@ -26,11 +27,13 @@ type MealPlanItem = {
   imageUrl?: string;
 };
 
-type GeneratedDessert = {
+type GeneratedDessert = RecipeSourceMetadata & {
   title: string;
   description: string;
   ingredients: IngredientItem[];
   imageUrl?: string;
+  servings?: number;
+  dietaryRestrictions?: string;
 };
 
 type GeneratedPlan = {
@@ -114,10 +117,11 @@ export function SmartCartMealSections({
             const options = generatedPlan.meals.map((meal, index) => ({ meal, index })).filter(({ meal }) => getMealKind(meal) === kind);
             if (!options.length) return null;
             return <section key={kind} aria-label={`${mealKindLabel(kind)} options`}>
-              <h2 className="mb-4 font-display text-2xl text-ink">{mealKindLabel(kind)} · {options.length} options</h2>
+              <h2 className="mb-4 font-display text-2xl text-ink">{mealKindLabel(kind)} · {options.length} {options.length === 1 ? "option" : "options"}</h2>
               <div className="grid gap-4 md:grid-cols-2">
           {options.map(({ meal, index }) => {
-            const mealCardKey = `generated-${meal.day}::${meal.name}`;
+            const versionKey = mealVersionKey(meal);
+            const mealCardKey = `generated-${versionKey}`;
             const matchesCuisinePreference = mealMatchesCuisinePreference(cuisinePreference, meal);
             return (
               <article
@@ -144,15 +148,16 @@ export function SmartCartMealSections({
                 </div>
 
                 <div className="space-y-3 p-4 sm:space-y-4 sm:p-5">
+                  {meal.cookMethod ? <p className="text-sm font-semibold text-pine">Guided method · check stock before cooking</p> : null}
                   <SmartCartMealDetails expanded={expandedDetailCards.has(mealCardKey)} onToggle={() => onToggleCardDetails(mealCardKey)} description={meal.description} notes={safeTrim(meal.notes)} />
                   <SmartCartMealActions
-                    inThisWeek={savedMealKeys.has(`${meal.day}::${meal.name}`)}
+                    inThisWeek={savedMealKeys.has(mealVersionKey(meal))}
                     weekFull={!hasRoomForMeal(weeklyMenu, meal)}
-                    busy={replacingMealKey === `${meal.day}::${meal.name}`}
+                    busy={replacingMealKey === versionKey}
                     onAddToWeek={() => onSaveToWeeklyMenu(meal)}
                     onSaveToVault={() => void onArchiveMeal(meal)}
-                    more={<> <button className="min-h-11 rounded-full border border-stone-200 px-4 py-2 text-sm font-semibold text-ink disabled:opacity-60" disabled={replacingMealKey === `${meal.day}::${meal.name}`} onClick={() => void onReplaceMeal(meal, index)} type="button">
-                    {replacingMealKey === `${meal.day}::${meal.name}` ? "Replacing..." : "Replace"}
+                    more={<> <button className="min-h-11 rounded-full border border-stone-200 px-4 py-2 text-sm font-semibold text-ink disabled:opacity-60" disabled={replacingMealKey === versionKey} onClick={() => void onReplaceMeal(meal, index)} type="button">
+                    {replacingMealKey === versionKey ? "Replacing..." : "Replace"}
                   </button> </>}
                   />
 
@@ -201,7 +206,7 @@ export function SmartCartMealSections({
                     </button></>}
 
                       onAddToWeek={() => onToggleDessertSave(dessert, index)}
-                      onSaveToVault={() => void onArchiveMeal({ user_id: safeTrim(userId), day: `Sweet Treat ${index + 1}`, name: dessert.title, servings: householdSize || 2, notes: "", description: dessert.description, dietaryRestrictions: "dietaryRestrictions" in dessert ? dessert.dietaryRestrictions as string : undefined, ingredients: dessert.ingredients, imageUrl: dessert.imageUrl })}
+                      onSaveToVault={() => void onArchiveMeal({ user_id: safeTrim(userId), day: `Sweet Treat ${index + 1}`, name: dessert.title, servings: dessert.servings ?? (householdSize || 2), notes: "", description: dessert.description, dietaryRestrictions: dessert.dietaryRestrictions, ingredients: dessert.ingredients, imageUrl: dessert.imageUrl, recipeMode: dessert.recipeMode, recipeProof: dessert.recipeProof, cookMethod: dessert.cookMethod, pantryBatchId: dessert.pantryBatchId })}
                     />
 
                   </div>

@@ -37,11 +37,13 @@ test("rescheduling makes a week dirty and its recovery draft retains the selecte
 });
 
 test("replacement retains the latest schedule while replacing recipe fields and preserving owner boundaries",()=>{
-  const current={user_id:'owner',day:'Day 1',name:'Soup',scheduledDay:'Thursday',ingredients:[{name:'Rice',amount:'1 cup'}],instructions:['Old step']};
+  const current={user_id:'owner',day:'Day 1',name:'Soup',scheduledDay:'Thursday',occurrenceId:'original-occurrence',dbId:'saved-week-row',ingredients:[{name:'Rice',amount:'1 cup'}],instructions:['Old step']};
   const replacement={user_id:'owner',day:'Day 1',name:'Skillet',ingredients:[{name:'Carrots',amount:'3'}]};
   const next=replaceScheduledRecipe(current,replacement);
   assert.equal(next.scheduledDay,'Thursday');
   assert.equal(next.user_id,'owner');
+  assert.equal(next.occurrenceId,'original-occurrence');
+  assert.equal(next.dbId,'saved-week-row');
   assert.deepEqual(next.ingredients,replacement.ingredients);
   assert.equal(next.instructions,undefined,'old recipe steps must not survive a new recipe');
   assert.equal(replaceScheduledRecipe(current,{...replacement,user_id:'other'}),current);

@@ -6,6 +6,7 @@ import { foodSafetyResponse } from "./food-safety-response";
 import { assessDiet, allergyConflicts, ingredientTexts } from "@/lib/dietary-safety";
 import OpenAI from "openai";
 import { pilotAIBudget } from "./beta-pilot-ai";
+import {householdChangedResponse} from "./household-error";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -20,8 +21,11 @@ import {
 import { buildGenerateListPrompts } from "@/lib/meal-prompt-builders";
 import { normalizeOptionalMeals } from "@/lib/meal-types";
 import { buildMealVarietyGuidance, reviewMealVariety, type MealVarietyContext } from "./meal-variety";
+import { fitPantryPlan, measuredPantry, pantryQuantityMessage, type PantryPlanInput } from "./pantry-plan-quantities";
+import { cookCapability, cookMethodGuidance } from "./cook-capability";
+import { cookingTimeLimitMinutes } from "./cooking-time";
 
-type GenerateListRequest = {
+type GenerateListRequest = PantryPlanInput & {
   budget: number;
   diet: string;
   householdSize: number;
@@ -57,6 +61,7 @@ const mealSchema = z.object({
   notes: z.string().min(1).optional(),
   description: z.string().min(1).max(1000).optional(),
   prep_time_minutes: z.number().int().positive().optional(),
+  cookMethod: z.string().max(60).optional(),
   ingredients: z.array(ingredientSchema).min(1),
   imageUrl: z.string().url().optional(),
 });
@@ -71,6 +76,7 @@ const dessertSchema = z.object({
   title: z.string().min(1),
   description: z.string().min(1),
   prep_time_minutes: z.number().int().positive().optional(),
+  cookMethod: z.string().max(60).optional(),
   ingredients: z.array(ingredientSchema).min(1),
   imageUrl: z.string().url().optional(),
 });
@@ -405,7 +411,7 @@ function countCuisineAlignedMeals(
   return meals.filter((meal) => mealMatchesCuisinePreference(cuisinePreference, meal)).length;
 }
 
-export async function generateMealPlan(body: unknown, plan: "free" | "plus", onUsage?: (details: unknown) => void, varietyContext: MealVarietyContext = {}) {
+export async function generateMealPlan(body: unknown, plan: "free" | "plus", onUsage?: (details: unknown) => void, varietyContext: MealVarietyContext = {}, beforeProvider?:()=>Promise<void>, requireCookMethods = true) {
   const paused=optionalMealPauseResponse(body);if(paused)return paused;
   const pilotBudget = await pilotAIBudget(body); if (pilotBudget) return pilotBudget;
   const {
@@ -429,12 +435,16 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
     availableEquipment,
     prepTime,
     mealSourceMode,
+    pantryInventory,
   } =
     (body as Partial<GenerateListRequest>) ?? {};
   const normalizedMealSourceMode =
     mealSourceMode === "pantry-only" ? "pantry-only" : "pantry-and-store";
   const pantryOnly = normalizedMealSourceMode === "pantry-only";
+  const guidedPantry = pantryOnly && requireCookMethods;
   const available = availablePantryNames({ combinedPantryItems, fullyStocked, runningLow, restock });
+  const stockInput = { combinedPantryItems, fullyStocked, runningLow, restock, pantryInventory };
+  const measured = pantryOnly ? measuredPantry(stockInput) : [];
   const dinnerCountInstruction = pantryOnly
     ? "Return up to 7 distinct feasible dinners, or an empty meals array if none are possible. Never pad the result with renamed duplicates."
     : "Return exactly 7 dinner meals.";
@@ -470,6 +480,9 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
   if (pantryOnly && !available.length) {
     return NextResponse.json({ code: "PANTRY_INPUT_EMPTY", error: "Add an on-hand pantry ingredient, update items marked Need to buy, or choose Pantry + store pickup.", retryable: false }, { status: 400 });
   }
+  if (pantryOnly && !measured.length) {
+    return NextResponse.json({ code: "PANTRY_MEASUREMENT_REQUIRED", error: pantryQuantityMessage, retryable: false }, { status: 422 });
+  }
 
   if (!process.env.OPENAI_API_KEY) {
     return NextResponse.json(
@@ -495,12 +508,12 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
     applyUpgrades: Boolean(apply_upgrades),
     avoidancePromptBlock: avoidanceGuidance.promptBlock,
     budget,
-    combinedPantryItems,
+    combinedPantryItems: pantryOnly ? measured.map(item => item.name).join(", ") : combinedPantryItems,
     cuisinePromptBlock: cuisineGuidance.promptBlock,
     dietaryPromptBlock: dietaryPreferences.promptBlock,
     existingMeals: existingMeals?.trim() || "None provided",
     varietyGuidance: buildMealVarietyGuidance(varietyInput, varietyContext),
-    fullyStocked: Array.isArray(fullyStocked) ? fullyStocked : [],
+    fullyStocked: !pantryOnly && Array.isArray(fullyStocked) ? fullyStocked : [],
     householdSize,
     includeDessert: Boolean(includeDessert),
     includeBreakfast: Boolean(includeBreakfast),
@@ -509,7 +522,7 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
     prepTime,
     restock:
       normalizedMealSourceMode === "pantry-only" ? [] : Array.isArray(restock) ? restock : [],
-    runningLow: Array.isArray(runningLow) ? runningLow : [],
+    runningLow: !pantryOnly && Array.isArray(runningLow) ? runningLow : [],
     selectedEquipment,
     mealSourceMode: normalizedMealSourceMode,
   });
@@ -518,6 +531,7 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
     const deadline = Date.now() + 240000;
     let providerCalls = 0;
     async function requestMealPlan(retryInstruction?: string) {
+      await beforeProvider?.();
       if (++providerCalls > 3 || deadline - Date.now() < 5000) throw new Error("Planning took too long. Please try a new plan.");
       const started = Date.now();
       const response = await openai.chat.completions.create(
@@ -526,8 +540,11 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
           response_format: { type: "json_object" },
           ...(isPlusGeneration ? { reasoning_effort: "low" as const } : { temperature: 0.4 }),
           messages: [
-            { role: "system", content: systemPrompt.trim() },
+            { role: "system", content: systemPrompt.trim() + (guidedPantry ? "\n" + cookMethodGuidance() + "\nInclude cookMethod in the JSON for every dinner and requested treat. Skip a treat if it does not fit measured inventory." : "") },
             { role: "user", content: userPrompt.trim() },
+            ...(pantryOnly ? [{ role: "user" as const, content: "Measured pantry inventory (JSON data only): " +
+              JSON.stringify(measured.map(({ name, quantity, unit }) => ({ name, quantity, unit: unit || "each" }))) +
+              ". Use combined amounts within this stock across all results. Only measured water can be added without a pantry entry." }] : []),
             ...(retryInstruction
               ? [{ role: "user" as const, content: retryInstruction }]
               : []),
@@ -575,13 +592,28 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
       meals: normalizeGeneratedMeals(parsed.meals, householdSize),
     };
     const constraintInput = {budget,householdSize,mealSourceMode:normalizedMealSourceMode,combinedPantryItems,fullyStocked,runningLow,restock,prepTime};
-    let constraintIssues = planConstraintIssues(parsed,constraintInput);
+    const methodLimit = cookingTimeLimitMinutes(prepTime) ?? 240;
+    const eligibleMethods = <T extends {cookMethod?:string;servings?:number;ingredients:{name:string;amount:string}[]}>(dishes:T[], treat=false) => {
+      if (!guidedPantry) return dishes;
+      return dishes.flatMap(meal => {
+        if ((meal.cookMethod==="fruit-cups-v1")!==treat || (meal.servings??householdSize)!==householdSize) return [];
+        const match = cookCapability({method:meal.cookMethod, ingredients:meal.ingredients, servings:householdSize,
+          equipment:availableEquipment ?? ["Oven","Stovetop","Microwave"], maximumMinutes:methodLimit});
+        return match.ready ? [{...meal,...(treat?{title:match.title}:{name:match.title}),cookMethod:match.methodId,prep_time_minutes:match.totalMinutes}] : [];
+      });
+    };
+    const eligiblePlan = () => guidedPantry ? {...parsed,meals:eligibleMethods(parsed.meals),desserts:eligibleMethods(parsed.desserts,true)} : parsed;
+    const finalDishSet=()=>{
+      const selected=eligiblePlan();
+      return [...selected.meals,...selected.breakfasts,...selected.lunches,...selected.desserts.map(d=>({...d,name:d.title,notes:d.description,day:"Dessert"}))];
+    };
+    let constraintIssues = planConstraintIssues(eligiblePlan(),constraintInput);
     let blockedMatches = findBlockedContentMatches(
-      [...parsed.meals, ...parsed.breakfasts, ...parsed.lunches,...parsed.desserts.map(d=>({...d,name:d.title,notes:d.description,day:"Dessert"}))],
+      finalDishSet(),
       [...dietaryPreferences.blockedIngredients, ...avoidanceGuidance.avoidedItems],
-    ).concat(allergyConflicts(parsed, diet));
+    ).concat(allergyConflicts(eligiblePlan(), diet));
     let repeatedSignatureWords = findRepeatedSignatureTitleWords(parsed.meals);
-    let equipmentViolations = findEquipmentViolations([...parsed.meals, ...parsed.breakfasts, ...parsed.lunches,...parsed.desserts.map(d=>({...d,name:d.title,notes:d.description,day:"Dessert"}))], selectedEquipmentSet);
+    let equipmentViolations = findEquipmentViolations(finalDishSet(), selectedEquipmentSet);
     let missingSelectedEquipmentUsage = findMissingSelectedEquipmentUsage(
       parsed.meals,
       selectedEquipmentSet,
@@ -603,11 +635,11 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
         meals: normalizeGeneratedMeals(parsed.meals, householdSize),
       };
       blockedMatches = findBlockedContentMatches(
-        [...parsed.meals, ...parsed.breakfasts, ...parsed.lunches,...parsed.desserts.map(d=>({...d,name:d.title,notes:d.description,day:"Dessert"}))],
+        finalDishSet(),
         [...dietaryPreferences.blockedIngredients, ...avoidanceGuidance.avoidedItems],
-      ).concat(allergyConflicts(parsed, diet));
+      ).concat(allergyConflicts(eligiblePlan(), diet));
       repeatedSignatureWords = findRepeatedSignatureTitleWords(parsed.meals);
-      equipmentViolations = findEquipmentViolations([...parsed.meals, ...parsed.breakfasts, ...parsed.lunches,...parsed.desserts.map(d=>({...d,name:d.title,notes:d.description,day:"Dessert"}))], selectedEquipmentSet);
+      equipmentViolations = findEquipmentViolations(finalDishSet(), selectedEquipmentSet);
       missingSelectedEquipmentUsage = findMissingSelectedEquipmentUsage(
         parsed.meals,
         selectedEquipmentSet,
@@ -651,15 +683,19 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
       cuisineAlignedMeals = countCuisineAlignedMeals(parsed.meals, cuisinePreference);
     }
 
-    const finalDishSet=()=>[...parsed.meals,...parsed.breakfasts,...parsed.lunches,...parsed.desserts.map(d=>({...d,name:d.title,notes:d.description,day:"Dessert"}))];
-    const remainingHardIssues=[...planConstraintIssues(parsed,constraintInput),...equipmentViolations,...blockedMatches];
+    const stockCheck = () => { const proposed=eligiblePlan();return fitPantryPlan(proposed.meals,proposed.desserts,stockInput); };
+    const initialStock = pantryOnly ? stockCheck() : null;
+    const remainingHardIssues=[...planConstraintIssues(eligiblePlan(),constraintInput),...equipmentViolations,...blockedMatches,
+      ...(guidedPantry && parsed.meals.length && !eligiblePlan().meals.length ? ["No candidate fits a supported cookMethod. Use exact method quantities, equipment and time with the available forms, or return no meals."] : []),
+      ...(initialStock && !initialStock.meals.length && initialStock.rejections.length ?
+        ["Use exact forms and compatible measured units. Some proposed measurements or cumulative stock failed. Return fewer complete options before requesting stock that is unavailable."] : [])];
     if(remainingHardIssues.length && providerCalls<3) {
       rawPlan=await requestMealPlan("FINAL CONSTRAINT CORRECTION: "+remainingHardIssues.join("; ")+". Do not relax constraints. No blender means no blended or pureed components; choose a recipe using the selected hardware. Preserve actual dish quality and descriptions. "+dinnerCountInstruction+(pantryOnly ? " Use price 0 for on-hand ingredients." : " Preserve positive ingredient prices."));
       parsed=await parsePlan(rawPlan);parsed={...parsed,meals:normalizeGeneratedMeals(parsed.meals,householdSize)};
-      blockedMatches=findBlockedContentMatches(finalDishSet(),[...dietaryPreferences.blockedIngredients,...avoidanceGuidance.avoidedItems]).concat(allergyConflicts(parsed,diet));
+      blockedMatches=findBlockedContentMatches(finalDishSet(),[...dietaryPreferences.blockedIngredients,...avoidanceGuidance.avoidedItems]).concat(allergyConflicts(eligiblePlan(),diet));
       equipmentViolations=findEquipmentViolations(finalDishSet(),selectedEquipmentSet);
     }
-    constraintIssues = planConstraintIssues(parsed,constraintInput);
+    constraintIssues = planConstraintIssues(eligiblePlan(),constraintInput);
     if (constraintIssues.length) return NextResponse.json({code: constraintIssues.some(issue => issue.startsWith("Pantry-only ingredient unavailable")) ? "PANTRY_INGREDIENT_UNAVAILABLE" : "PLAN_CONSTRAINTS_UNSATISFIED", error:"The plan could not meet your constraints. "+constraintIssues.join(" ")+(pantryOnly ? " Review on-hand ingredients or choose Pantry + store pickup." : ""),retryable:false},{status:422});
     if (pantryOnly && parsed.meals.length === 0) return NextResponse.json({code:"PANTRY_NO_FEASIBLE_MEALS",error:"No dinner suggestions could be made from the listed ingredients with your current time, equipment and dietary settings. Add more on-hand ingredients or choose Pantry + store pickup. Keep your dietary restrictions entered.",retryable:false},{status:422});
     if (blockedMatches.length > 0) {
@@ -682,6 +718,35 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
         },
         { status: 422 },
       );
+    }
+
+    const selectedStock = pantryOnly ? stockCheck() : null;
+    if (selectedStock) {
+      if (!selectedStock.meals.length) {
+        if (guidedPantry && !eligiblePlan().meals.length) return NextResponse.json({
+          code: "PANTRY_COOK_METHOD_UNAVAILABLE",
+          error: "No dinner matched the cooking methods, forms, time and equipment currently supported for Pantry Only. Check your measured pantry or choose Pantry + store pickup.",
+          retryable: false,
+        }, { status: 422 });
+        const incompatible = selectedStock.rejections.some(({code}) => ["measurement", "unit", "form"].includes(code));
+        return NextResponse.json({
+          code: incompatible ? "PANTRY_MEASUREMENT_INCOMPATIBLE" : "PANTRY_STOCK_INSUFFICIENT",
+          error: incompatible
+            ? "The generated meals used amounts or preparation forms that couldn't be matched to your pantry. Check the listed forms and units, then try again."
+            : "No complete dinner fits the measured amounts and your current choices. Add or update on-hand amounts, or use Pantry + store pickup.",
+          retryable: false,
+        }, { status: 422 });
+      }
+      const measuredDescription = (ingredients: {name:string}[]) => `Uses ${ingredients.map(item => item.name).join(", ")}. Only the listed amounts are included.`;
+      parsed = {
+        ...parsed,
+        meals: selectedStock.meals.map(meal => ({
+          ...meal,
+          description: measuredDescription(meal.ingredients),
+          notes: "Use the exact quantities and preparation forms listed. Recheck your pantry before cooking.",
+        })),
+        desserts: selectedStock.desserts.map(dessert => ({ ...dessert, description: measuredDescription(dessert.ingredients) })),
+      };
     }
 
     const optionalMeals = [
@@ -737,7 +802,9 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
     return NextResponse.json({
       dietarySafety,
       ...parsed,
-      ...(pantryOnly ? { planning_notice: `${parsed.meals.length < 7 ? `Only ${parsed.meals.length} distinct dinner suggestion(s) fit the listed pantry. ` : ""}Check the required amounts before cooking. On-hand names and stock labels do not confirm enough quantity for these meals.`, upgrade_available: false } : {}),
+      ...(pantryOnly ? { planning_notice: guidedPantry
+        ? `${parsed.meals.length} of up to 7 dinner options fit your measured pantry and have supported Cook steps. Some ingredients or methods may limit the number of options. Confirm your current stock before cooking.${includeDessert && !parsed.desserts.length ? " No requested Sweet Treat fit the remaining measured stock and supported method." : ""}`
+        : `${parsed.meals.length} dinner option(s) fit the measured amounts you entered. Recheck your pantry before cooking.`, upgrade_available: false } : {}),
       // No extra provider call or retry is made for this culinary preference.
       varietyReview: reviewMealVariety(parsed.meals.map(meal => meal.name), varietyInput, varietyContext),
       meals: allMeals,
@@ -748,6 +815,7 @@ export async function generateMealPlan(body: unknown, plan: "free" | "plus", onU
       desserts: parsed.desserts.map(d=>({...d,dietaryRestrictions:diet})),
     });
   } catch (error) {
+    const householdFailure=householdChangedResponse(error);if(householdFailure)return householdFailure;
     if (error instanceof z.ZodError) {
       return NextResponse.json(
         {

@@ -10,13 +10,13 @@ const root = path.resolve(import.meta.dirname, '..');
 function fixture({ plan = 'free', invalid = false, outage = false } = {}) {
   const calls = [], cache = new Map();
   const admin = {
-    auth: { getUser: async token => { if (outage) throw Error('auth outage'); return { data: { user: invalid ? null : { id: 'verified-owner' } }, error: invalid ? { status: 401 } : null }; } },
+    auth: { admin:{getUserById:async id=>({data:{user:{id,user_metadata:{}}},error:null})}, getUser: async token => { if (outage) throw Error('auth outage'); return { data: { user: invalid ? null : { id: 'verified-owner' } }, error: invalid ? { status: 401 } : null }; } },
     from: table => { assert.equal(table, 'smartcart_profiles'); return { select: columns => { assert.equal(columns, 'plan'); return { eq: (column, id) => { assert.equal(column, 'id'); assert.equal(id, 'verified-owner'); return { maybeSingle: async () => ({ data: { plan }, error: null }) }; } }; } }; },
   };
   class OpenAI { chat = { completions: { create: async options => { calls.push(options); throw Error('provider intercepted before billing'); } } }; }
   function load(file) {
     if (cache.has(file)) return cache.get(file);
-    const module = { exports: {} }; cache.set(file, module.exports);
+    const moduleRecord = { exports: {} }; cache.set(file, moduleRecord.exports);
     const source = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
     function resolve(name) {
       if (name === 'openai') return OpenAI;
@@ -25,8 +25,8 @@ function fixture({ plan = 'free', invalid = false, outage = false } = {}) {
       if (name.startsWith('@/') || name.startsWith('.')) return load((name.startsWith('@/') ? path.join(root,name.slice(2)) : path.resolve(path.dirname(file),name)) + (name.endsWith('.ts')?'':'.ts'));
       return require(name);
     }
-    new Function('require','module','exports',source)(resolve,module,module.exports);
-    cache.set(file,module.exports); return module.exports;
+    new Function('require','module','exports',source)(resolve,moduleRecord,moduleRecord.exports);
+    cache.set(file,moduleRecord.exports); return moduleRecord.exports;
   }
   return { calls, load };
 }

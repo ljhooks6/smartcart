@@ -11,8 +11,8 @@ test('submission failures are retained when a background poll returns no job', (
 
 test('generation feedback appears beside Review and the Meals area', () => {
   const source = readFileSync('components/smart-cart-app.fixed.tsx', 'utf8');
-  assert.equal((source.match(/featureError=\{validationError \|\| requestError \|\| generation\.message\}/g) || []).length, 2);
-  assert.equal((source.match(/\{generationFailureNotice\}/g) || []).length, 2);
+  assert.equal((source.match(/featureError=\{validationError \|\| requestError \|\| generation\.message\}/g) || []).length, 1);
+  assert.equal((source.match(/\{generationFailureNotice\}/g) || []).length, 1);
   assert.match(source, /const generationFailureNotice = generation\.message && !isLoading/);
   assert.match(source, /role="alert"[\s\S]*?Meal planning did not finish/);
 });

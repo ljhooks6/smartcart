@@ -1,0 +1,16 @@
+{
+  "status": "PASS",
+  "syntheticOnly": true,
+  "evidenceType": "Sanitized transcription of observed CUA accessibility results; not a full raw AX export",
+  "procedure": [
+    "First tab staged household size four and reached Practical kitchen settings, Step 3 of 3, without saving.",
+    "Second tab explicitly reviewed and saved Milk allergy for the same synthetic owner.",
+    "First tab remained on Practical kitchen settings, Step 3 of 3, with its staged household size four and original revision.",
+    "First tab checked the review checkbox and attempted Save reviewed kitchen preferences once."
+  ],
+  "observedError": "Your kitchen settings changed in another tab. Reopen them and review the latest values before saving.",
+  "observedRecoveryAction": "Reload latest kitchen settings",
+  "savedRestrictionPreserved": true,
+  "restrictedGenerationSubmitted": false,
+  "captureLimitation": "The later saved raw AX capture contained only a no-change diff and its screenshot had not painted the error. Those captures are excluded. The error and recovery button above were directly observed in the earlier CUA tool result. The same flow is also covered by the actual-component regression test."
+}
