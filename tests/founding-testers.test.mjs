@@ -15,7 +15,7 @@ function componentLoader(states) {
   const cache = new Map();
   function load(file) {
     if (cache.has(file)) return cache.get(file);
-    const module = { exports: {} };
+    const componentModule = { exports: {} };
     const output = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
     function resolve(name) {
       if (name === 'react' && states) return { ...React, useState: initial => [states[stateIndex++] ?? initial, () => {}] };
@@ -28,8 +28,8 @@ function componentLoader(states) {
       }
       return require(name);
     }
-    new Function('require', 'module', 'exports', output)(resolve, module, module.exports);
-    cache.set(file, module.exports); return module.exports;
+    new Function('require', 'module', 'exports', output)(resolve, componentModule, componentModule.exports);
+    cache.set(file, componentModule.exports); return componentModule.exports;
   }
   return name => load(path.join(root, name));
 }
@@ -45,7 +45,7 @@ test('shared campaign uses a single main, one intake and in-page CTA without a s
   assert.match(html, /href="#apply"/);
   assert.match(html, /id="apply"/);
   assert.match(html, /Apply to Be a Founding Tester/);
-  assert.match(html, /What&#x27;s for dinner\?/);
+  assert.match(html, /Make dinner easier\./);
   const component = readFileSync(path.join(root, 'components/beta-application.tsx'), 'utf8');
   assert.match(component, /pilotEmail \? "\/api\/beta\/pilot-application" : "\/api\/beta\/applications"/);
 });
@@ -61,7 +61,7 @@ test('consent is separate, marketing optional, submit fails closed without a cha
 });
 test('copy describes selection, limited dates and restrictions without activating or promising benefits', () => {
   const html = render();
-  for (const copy of ['does not guarantee selection', 'No payment information', 'December 31, 2026', '11:59 PM Central Time', 'temporarily restricted', 'not certified allergy-safe', 'general product updates are optional', 'submission is disabled']) assert.ok(html.includes(copy), copy);
+  for (const copy of ['Access is by invitation after review', 'No card or subscription is required', 'December 31, 2026', '11:59 PM Central Time', 'temporarily restricted', 'not certified allergy-safe', 'general product updates are optional', 'Applications are currently closed.']) assert.ok(html.includes(copy), copy);
   assert.match(html, /href="\/auth\/sign-in"/);
   assert.match(html, /href="\/legal\/safety"/);
   assert.match(html, /href="\/beta\/privacy"/);
@@ -76,7 +76,7 @@ test('existing pilot remains standalone and read-only email binding is preserved
 test('all three screenshot assets are local and attributed to disposable preview fixtures', () => {
   const html = render();
   for (const name of ['shop.jpg', 'pantry.png', 'cook.jpg']) assert.ok(existsSync(path.join(root, 'public/founding-testers', name)));
-  assert.match(html, /not customer information/);
+  assert.match(html, /Screenshots show demo accounts only/);
   assert.equal((html.match(/<img[^>]*alt="[^"]+"/g) ?? []).length, 3);
 });
 test('bounded campaign attribution preserves sources and rejects arbitrary or oversized values', () => {
@@ -119,7 +119,10 @@ test('hero and post-FAQ CTA share the existing form and keep closed applications
     assert.deepEqual(links.map(link => link[1]), ['#apply', '#apply']);
     assert.ok(html.indexOf('Apply after reading the FAQ') > html.indexOf('id="faq-heading"'));
     assert.ok(html.indexOf('Apply after reading the FAQ') < html.indexOf('id="apply"'));
-    if (!accepting) assert.match(html, /Applications are currently closed; submission remains disabled/);
+    if (!accepting) {
+      assert.match(html, /Applications are currently closed\./);
+      assert.match(html, /<button[^>]*disabled=""[^>]*>Submit Founding Tester Application/);
+    }
     assert.equal((html.match(/id="apply"/g) ?? []).length, 1);
   }
 });

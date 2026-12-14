@@ -39,7 +39,7 @@ export function SmartCartCookSections({ showGuidance, onDismissGuidance, expande
       <p className="mt-2 text-sm text-ink/70">Serves {meal.servings}</p>
       {pantryOnly && <p className="mt-2 text-sm font-semibold text-pine">{meal.cookMethod ?
         hasStock ? "Supported Cook method · Measured stock fits" : "Supported Cook method · Check current stock"
-        : "Saved Pantry Only recipe · Check method when opening"}</p>}
+        : "Saved Pantry Only recipe · Check cooking method"}</p>}
       <div className="mt-4"><SmartCartDayPicker value={meal.scheduledDay} meals={weeklyMenu} meal={meal} onChange={(day) => onScheduleMeal(meal, day)} />{onManageSchedule?<button type="button" onClick={()=>onManageSchedule(meal)} className="mt-2 min-h-11 text-sm font-semibold text-pine underline">Move or swap days</button>:null}</div>
       <div className="mt-4"><SmartCartMealActions inThisWeek recipeLabel={pantryOnly&&measuredMealKeys&&!hasStock?"Review Pantry":undefined} recipeLoading={recipeLoadingMeal === meal.name} onViewRecipe={() => {
         if (pantryOnly && measuredMealKeys && !hasStock && onReviewPantry) onReviewPantry();
@@ -57,7 +57,7 @@ export function SmartCartCookSections({ showGuidance, onDismissGuidance, expande
         <span className="shrink-0 rounded-full bg-sage/30 px-3 py-1 text-sm font-semibold text-pine">{total} selected</span>
       </div>
       <SmartCartFirstUseGuide area="cook" showGuidance={showGuidance} onDismissGuidance={onDismissGuidance} />
-      {!total ? <div className="mt-5 rounded-2xl border border-dashed border-pine/20 bg-white p-6 text-center"><p className="font-display text-xl">Nothing in This Week yet</p><p className="mt-3 text-sm text-ink/70">Add meals from Meals or Vault, then choose when to cook them.</p></div> : null}
+      {!total ? <div className="mt-5 rounded-2xl border border-dashed border-pine/20 bg-white p-6 text-center"><p className="font-display text-xl">No meals to cook yet</p><p className="mt-3 text-sm text-ink/70">Add meals from Meals or Vault.</p></div> : null}
       {weeklyMenu.length ? <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">{sortScheduledMeals(weeklyMenu).map(renderMeal)}</div> : null}
     </section>
     {savedDesserts.length ? <section><h2 className="font-display text-2xl text-berry">This Week’s Sweet Treats</h2><div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">{sortScheduledMeals(savedDesserts).map(renderMeal)}</div></section> : null}

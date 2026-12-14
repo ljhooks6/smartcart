@@ -37,8 +37,8 @@ export function SmartCartWeekDashboard({ dinners, desserts, cookedCount, grocery
   const nextDescription = nextStage === "shop"
     ? `${readyCount} meals chosen · ${remaining} items left to collect${pantryCheckCount ? ` · ${pantryCheckCount} to check in your pantry` : ""}.`
     : nextStage === "cook" ? `${readyCount} meals in your cook lineup.`
-    : nextStage === "meals" ? "Choose what you want to cook. We’ll build the list around your picks."
-    : "Start with what’s in your kitchen, your budget, and a little inspiration.";
+    : nextStage === "meals" ? "Choose meals to build your shopping list."
+    : "";
   const menu = sortScheduledMeals([...dinners.map(meal => ({ ...meal, kind: mealKindLabel(getMealKind(meal)) })), ...desserts.map(meal => ({ ...meal, kind: "Sweet Treat" }))]);
   const unscheduled = menu.filter(meal => !normalizeCookingDay(meal.scheduledDay));
 
@@ -48,11 +48,11 @@ export function SmartCartWeekDashboard({ dinners, desserts, cookedCount, grocery
       <div className="rounded-3xl bg-pine p-5 text-white sm:p-6">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-apricot">Next up</p>
         <h2 className="mt-3 font-display text-3xl leading-tight">{nextTitle}</h2>
-        <p className="mt-3 text-sm leading-6 text-white/80">{nextDescription}</p>
+        {nextDescription ? <p className="mt-3 text-sm leading-6 text-white/80">{nextDescription}</p> : null}
         <button type="button" onClick={() => onNavigate(nextStage)} className="mt-5 min-h-12 w-full rounded-2xl bg-apricot px-5 py-3 text-sm font-semibold text-ink hover:bg-orange-200 sm:w-auto">{nextLabel}</button>
       </div>
 
-      {!hasIngredients && readyCount > 0 ? <p role="status" className="mt-4 rounded-xl bg-amber-50 p-3 text-sm leading-6 text-amber-800">Some saved meals have no stored ingredients. Their shopping requirements are not included.</p> : null}
+      {!hasIngredients && readyCount > 0 ? <p role="status" className="mt-4 rounded-xl bg-amber-50 p-3 text-sm leading-6 text-amber-800">Some saved meals have no ingredient list. Check those recipes before shopping.</p> : null}
 
       {groceryCount > 0 || readyCount > 0 ? <div className="mt-5 border-b border-stone-200 pb-5">
         <div className="flex items-center justify-between gap-3 text-sm">
@@ -61,7 +61,7 @@ export function SmartCartWeekDashboard({ dinners, desserts, cookedCount, grocery
         </div>
         {groceryCount > 0 ? <progress aria-label="Grocery collection progress" value={collectedCount} max={groceryCount} className="brand-progress mt-3 h-2 w-full" /> : null}
         <p className="mt-3 text-sm text-ink/65">Estimated groceries <strong className="text-ink">{estimatedCost}</strong> · {budget} budget</p>
-        <p className={`mt-1 text-xs leading-5 ${overBudget ? "font-semibold text-red-700" : "text-ink/70"}`}>{pricingIncomplete ? "Package prices are unavailable. Confirm sizes and store prices before comparing the list with your budget." : overBudget ? "Above your budget. Review your meals or shopping list." : "Approximate prices; household extras are excluded."}</p>
+        <p className={`mt-1 text-xs leading-5 ${overBudget ? "font-semibold text-red-700" : "text-ink/70"}`}>{pricingIncomplete ? "Check package sizes and prices to see if the list fits your budget." : overBudget ? "Above your budget. Review your meals or shopping list." : "Estimate excludes extras."}</p>
       </div> : null}
 
       <div className="mt-5">
@@ -76,7 +76,7 @@ export function SmartCartWeekDashboard({ dinners, desserts, cookedCount, grocery
               <h3 className="font-semibold text-pine">{day}</h3>
               {meals.length ? <ul className="mt-1 space-y-1 text-sm">
                 {meals.map((meal, index) => <li key={`${meal.kind}-${meal.name}-${index}`}>{meal.name} <span className="text-ink/65">· {meal.kind}</span></li>)}
-              </ul> : <p className="mt-1 text-sm text-ink/65">Nothing scheduled</p>}
+              </ul> : <p className="mt-1 text-sm text-ink/65">No meal</p>}
             </li>;
           })}
         </ol>

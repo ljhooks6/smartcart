@@ -33,7 +33,7 @@ test('the full application layout keeps the planning form inside Plan on mobile,
   visit(file);
   assert.equal(forms.length, 1); // same form and safety content at every width
   assert.ok(forms[0].some(n => ts.isJsxElement(n) && n.openingElement.tagName.getText(file) === 'PlannerPanel' && n.openingElement.getText(file).includes('activeView === "plan"')));
-  assert.doesNotMatch(source, /Saved recipes and grocery lists are not verified for allergies/);
+  assert.doesNotMatch(source, /Saved meals and lists aren’t checked for allergies/);
   assert.doesNotMatch(source, /<p[^>]*role="note"[^>]*>Allergy-dependent/);
 });
 
@@ -48,9 +48,10 @@ test('the actual planning form renders the restriction, saved-content warning an
   const html = renderToStaticMarkup(React.createElement(SmartCartContextForm, props));
   const note = html.match(/<p[^>]*aria-label="Planning allergy safety"[^>]*>([\s\S]*?)<\/p>/)?.[1];
   assert.ok(note);
-  assert.match(note, /generation is temporarily restricted/);
-  assert.match(note, /do not remove them to obtain a plan/);
-  assert.match(note, /Saved recipes and grocery lists are not verified for allergies/);
+  assert.match(note, /blocks plans that need to be safe for allergies or medical diets/);
+  assert.match(note, /Keep your restrictions in place/);
+  assert.match(note, /Saved meals and lists aren’t checked for allergies/);
+  assert.match(note, /Check ingredients, labels, and cross-contact/);
   assert.match(note, /href="\/legal\/safety"/);
-  assert.match(note, /Read the complete dietary safety notice/);
+  assert.match(note, /Dietary safety/);
 });

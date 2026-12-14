@@ -9,3 +9,7 @@ Routine development includes local commands, development branches and draft PRs,
 Ask the owner only for material unresolved security, privacy or data-integrity risks, production releases or merges into main, production database changes, destructive actions, material spending or billing changes, major product decisions, unavoidable human authentication, or a required expansion beyond the authorized scope. Preserve security controls, deployment protection and sandbox permissions. Respect the assignment's explicit data, production and financial boundaries. Use real customer data or paid provider calls only with specific authorization.
 
 Record the exact branch and commit, tests performed, evidence, limitations and rollback when handing off. Report existing issues separately from regressions. Keep scope focused and preserve unrelated drafts and work.
+
+## Content design
+
+Follow [MealCaddie content design](docs/content-design.md) when writing interface copy. Keep safety and consequential details visible at the point of decision, and use keyboard-accessible disclosures for secondary information.

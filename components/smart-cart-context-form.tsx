@@ -128,9 +128,9 @@ export function SmartCartContextForm({
     {step > 0 ? <nav className="my-2 flex flex-wrap gap-x-3" aria-label="Earlier planning steps">
       {steps.slice(0, step).map((label, index) => <button key={label} type="button" disabled={isLoading} className="min-h-11 text-sm font-semibold text-pine underline" onClick={() => go(index)}>{label}</button>)}
     </nav> : null}
-    {settingsNotice ? <div role="status" className="mt-3 rounded-xl border border-pine/20 p-3 text-sm"><p>{settingsNotice}</p>{!settingsReady&&onRetrySettings?<button type="button" onClick={onRetrySettings} className="min-h-11 font-semibold underline">Retry settings check</button>:null}</div>:null}<p className="mt-3 text-sm">Weekly choices below are separate from <Link href="/account/onboarding?edit=1&next=%2Fplanner" className="font-semibold underline">Edit kitchen preferences</Link>. Current household restrictions always apply; saved meals are unchanged.</p><form className="mt-4 space-y-4" id={id} onSubmit={advance}>
+    {settingsNotice ? <div role="status" className="mt-3 rounded-xl border border-pine/20 p-3 text-sm"><p>{settingsNotice}</p>{!settingsReady&&onRetrySettings?<button type="button" onClick={onRetrySettings} className="min-h-11 font-semibold underline">Retry settings check</button>:null}</div>:null}<p className="mt-3 text-sm"><Link href="/account/onboarding?edit=1&next=%2Fplanner" className="font-semibold underline">Edit kitchen preferences</Link>. Your kitchen restrictions still apply. Saved meals stay the same.</p><form className="mt-4 space-y-4" id={id} onSubmit={advance}>
       {step === 0 ? <>
-        <p className="text-sm">Set a target for your selected dinners and any sweet treats. Store prices may be unavailable.</p>
+        <p className="text-sm">Set a budget for dinners and treats. Store prices may be unavailable.</p>
           <label className="space-y-2">
             <span className="text-sm font-semibold text-ink">Weekly Budget</span>
             <div className="relative">
@@ -152,9 +152,8 @@ export function SmartCartContextForm({
 
       </> : null}
       {step === 1 ? <>
-        <p className="text-sm">How many people are you cooking for? This sets the default servings per dinner.</p>
           <label className="space-y-2">
-            <span className="text-sm font-semibold text-ink">Household Size</span>
+            <span className="text-sm font-semibold text-ink">Servings per dinner</span>
             <input
               className="block w-full max-w-xs rounded-full border border-ink/10 bg-white px-4 py-3 text-base text-ink outline-none transition focus:border-orange-400 focus:ring-4 focus:ring-orange-200"
               min="1" max="30" required
@@ -166,13 +165,13 @@ export function SmartCartContextForm({
           </label>
       </> : null}
       {step === 2 ? <>
-        <p role="note" aria-label="Planning allergy safety" className="text-sm leading-6 text-ink">Allergy-dependent or free-from AI generation is temporarily restricted. Keep actual restrictions entered; do not remove them to obtain a plan. Saved recipes and grocery lists are not verified for allergies. Check ingredients, labels and cross-contact independently. <Link className="inline-block min-h-11 py-3 font-semibold text-pine underline" href="/legal/safety">Read the complete dietary safety notice</Link></p>
+        <p role="note" aria-label="Planning allergy safety" className="text-sm leading-6 text-ink">MealCaddie blocks plans that need to be safe for allergies or medical diets. Keep your restrictions in place. Saved meals and lists aren’t checked for allergies. Check ingredients, labels, and cross-contact. <Link className="inline-block min-h-11 py-3 font-semibold text-pine underline" href="/legal/safety">Dietary safety</Link></p>
         <DietarySettings value={formState.diet} onChange={onDietChange} />
         <div className="hidden md:block"><DietarySafetySummary compact diet={formState.diet} value={null} /></div>
 
         <label className="space-y-2">
           <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-            Cuisine Vibe
+            Cuisine
             {!isPlusMember ? (
               <span className="rounded-full bg-orange-100 px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-[0.18em] text-orange-700">
                 Plus
@@ -195,14 +194,14 @@ export function SmartCartContextForm({
           </select>
           <p className="text-sm leading-6 text-ink/60">
             {isPlusMember
-              ? "Let the week lean toward a flavor lane without boxing every meal into the same pattern."
-              : "MealCaddie Plus unlocks cuisine personalization and stronger meal-quality refinement."}
+              ? "Pick a style of food you’d like."
+              : "Choose a cuisine with Plus."}
           </p>
         </label>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-2">
-            <span className="text-sm font-semibold text-ink">Prep Time Available</span>
+            <span className="text-sm font-semibold text-ink">Time to cook</span>
             <select
               className="w-full rounded-full border border-ink/10 bg-white px-4 py-3 text-base text-ink outline-none transition focus:border-orange-400 focus:ring-4 focus:ring-orange-200"
               onChange={(event) => onPrepTimeChange(event.target.value)}
@@ -217,7 +216,7 @@ export function SmartCartContextForm({
           </label>
 
           <label className="space-y-2">
-            <span className="text-sm font-semibold text-ink">Adventure Level</span>
+            <span className="text-sm font-semibold text-ink">How adventurous?</span>
             <select
               className="w-full rounded-full border border-ink/10 bg-white px-4 py-3 text-base text-ink outline-none transition focus:border-orange-400 focus:ring-4 focus:ring-orange-200"
               onChange={(event) => onToggleFeatureLevel(event.target.value)}
@@ -238,21 +237,17 @@ export function SmartCartContextForm({
           <p className="text-xs font-semibold uppercase tracking-[0.24em] text-orange-700/80">
             Meal source
           </p>
-          <p className="mt-2 text-sm leading-6 text-ink/70">
-            Choose whether MealCaddie can plan around a store trip or should only use what is
-            already in your kitchen.
-          </p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2">
             {[
               {
                 value: "pantry-and-store" as const,
-                title: "Pantry + store pickup",
-                copy: "Use what you have, then fill the gaps with a smart grocery list.",
+                title: "Pantry + store",
+                copy: "Use what you have and shop for the rest.",
               },
               {
                 value: "pantry-only" as const,
                 title: "Pantry only",
-                copy: "Suggest meals from pantry ingredients. Check quantities before cooking.",
+                copy: "Use measured amounts of food you already have.",
               },
             ].map((option) => {
               const isSelected = formState.mealSourceMode === option.value;
@@ -279,21 +274,20 @@ export function SmartCartContextForm({
 
 
         <fieldset className="space-y-2">
-          <legend className="font-semibold text-pine">Available kitchen equipment</legend>
+          <legend className="font-semibold text-pine">Kitchen equipment</legend>
           <div className="flex flex-wrap gap-2">{equipmentOptions.map(equipment => <label key={equipment} className="flex min-h-11 items-center gap-2 rounded-xl border border-pine/20 px-3 text-sm">
             <input type="checkbox" className="accent-pine" checked={formState.availableEquipment.includes(equipment)} onChange={() => onToggleEquipment(equipment)} />
             {equipment}
           </label>)}</div>
         </fieldset>
-        <p className="text-sm">Adding pantry ingredients is optional when you’re open to shopping. Exact amounts are optional.</p>
+        {formState.mealSourceMode === "pantry-and-store" ? <p className="text-sm">You can skip Pantry when planning to shop.</p> : null}
         {pantryEditorVisible ? <section className="min-w-0 rounded-3xl border border-pine/20 bg-white p-4"><SmartCartPantryEditor entries={pantryEntries} options={pantryQuickSelectOptions} onChange={onPantryEntriesChange} requirements={pantryRequirements}/></section> : null}
 
       </> : null}
       {step === 4 ? <>
-        <p className="text-sm">You’ll choose dinners after generation. Breakfast and lunch are planned for a future update. Existing saved meals remain available.</p>
         <fieldset className="space-y-2">
-          <legend className="font-semibold text-pine">Would you like something sweet this week?</legend>
-          <p className="text-sm">Up to two dessert suggestions may be included when the budget permits. Only treats you select go on your shopping list.</p>
+          <legend className="font-semibold text-pine">Add dessert ideas?</legend>
+          <p className="text-sm">Get up to two ideas if they fit your budget. Only the treats you choose go on your list.</p>
           {([true, false] as const).map(include => <label key={String(include)} className="flex min-h-11 items-center gap-3 rounded-xl border border-pine/20 px-3">
             <input type="radio" name={`${id}-dessert`} checked={formState.includeDessert === include} onChange={() => onIncludeDessertChange(include)} />
             {include ? "Include sweet treats" : "Not this week"}
@@ -309,25 +303,22 @@ export function SmartCartContextForm({
           <dt>Meal source and equipment</dt><dd>{formState.mealSourceMode === "pantry-only" ? "Pantry only" : "Pantry and store"} · {pantryEntries.length} pantry ingredients · {formState.availableEquipment.join(", ") || "No equipment selected"}</dd>
           <dt>Sweet treats</dt><dd>{formState.includeDessert ? "Include when budget permits" : "Not this week"}</dd>
         </dl>
-        <p className="text-sm">Choose meals after generation. MealCaddie will combine their ingredients and ask about uncertain pantry amounts before you shop.</p>
-        {formState.mealSourceMode === "pantry-only" ? <p className="text-sm font-semibold">Pantry Only uses measured amounts and supported cooking methods. Check dry, cooked or canned/drained forms in Pantry. You may get fewer than seven dinners, and Sweet Treats depend on the remaining stock.</p> : null}
-        <p className="text-sm">Allergy-dependent generation is restricted. <Link href="/legal/safety" className="underline">Read the dietary safety notice</Link>.</p>
+        {formState.mealSourceMode === "pantry-only" ? <p className="text-sm font-semibold">Pantry Only needs measured amounts and a supported cooking method. Check food forms, like dry or cooked rice. You may get fewer than seven dinners. Desserts use what’s left.</p> : null}
+        <p className="text-sm">MealCaddie blocks plans that need to be safe for allergies or medical diets. <Link href="/legal/safety" className="underline">Dietary safety</Link>.</p>
         <fieldset className="min-w-0 space-y-4 rounded-2xl border border-pine/20 bg-white p-4" aria-describedby={`${id}-final-help ${id}-allergies`}>
           <legend className="px-1 font-display text-xl text-pine">Any final requests for your week?</legend>
-          <p id={`${id}-final-help`} className="text-sm">These are completely optional. If you don&apos;t have anything specific in mind, leave them blank and let MealCaddie come up with ideas for you.</p>
+          <p id={`${id}-final-help`} className="text-sm">Leave these blank if you’re open to ideas.</p>
           <div className="space-y-1">
-            <label htmlFor={`${id}-include`} className="text-sm font-semibold">Anything you&apos;d like to include? (Optional)</label>
-            <input id={`${id}-include`} type="text" aria-describedby={`${id}-include-help`} className="block min-h-11 w-full min-w-0 rounded-xl border border-pine/30 px-3 py-2 text-base focus-visible:outline-pine"
+            <label htmlFor={`${id}-include`} className="text-sm font-semibold">Foods to include (optional)</label>
+            <input id={`${id}-include`} type="text" className="block min-h-11 w-full min-w-0 rounded-xl border border-pine/30 px-3 py-2 text-base focus-visible:outline-pine"
               placeholder="e.g., Chicken, pasta, or broccoli" value={formState.mustHaveIngredient} onChange={event => onMustHaveIngredientChange(event.target.value)} />
-            <p id={`${id}-include-help`} className="text-sm">Craving something or have an ingredient you&apos;d like to use? Let us know!</p>
           </div>
           <div className="space-y-1">
-            <label htmlFor={`${id}-avoid`} className="text-sm font-semibold">Anything you&apos;d rather avoid? (Optional)</label>
-            <input id={`${id}-avoid`} type="text" aria-describedby={`${id}-avoid-help`} className="block min-h-11 w-full min-w-0 rounded-xl border border-pine/30 px-3 py-2 text-base focus-visible:outline-pine"
+            <label htmlFor={`${id}-avoid`} className="text-sm font-semibold">Foods to skip (optional)</label>
+            <input id={`${id}-avoid`} type="text" className="block min-h-11 w-full min-w-0 rounded-xl border border-pine/30 px-3 py-2 text-base focus-visible:outline-pine"
               placeholder="e.g., Mushrooms, seafood, or spicy foods" value={formState.avoidIngredients} onChange={event => onAvoidIngredientsChange(event.target.value)} />
-            <p id={`${id}-avoid-help`} className="text-sm">Tell us what you&apos;d prefer to leave out this week.</p>
           </div>
-          <p id={`${id}-allergies`} className="text-sm">Enter any food allergies in <button type="button" onClick={() => go(2)} disabled={isLoading} className="min-h-11 font-semibold text-pine underline">Dietary settings</button> under Preferences.</p>
+          <p id={`${id}-allergies`} className="text-sm">Add food allergies in <button type="button" onClick={() => go(2)} disabled={isLoading} className="min-h-11 font-semibold text-pine underline">Dietary settings</button>.</p>
         </fieldset>
       </> : null}
 
@@ -335,7 +326,7 @@ export function SmartCartContextForm({
       <div className="flex flex-wrap gap-2">
         {step > 0 ? <button className={button} type="button" disabled={isLoading} onClick={() => go(step - 1)}>Back</button> : null}
         <button className={`${button} bg-pine text-white disabled:opacity-60`} disabled={isLoading||(step===5&&!settingsReady)} type="submit">
-          {isLoading ? "Building your meals…" : step < 5 ? "Continue" : "Generate"}
+          {isLoading ? "Planning…" : step < 5 ? "Continue" : "Generate meals"}
         </button>
         {step === 0 && canQuickReview && validBudget && validSize ? <button className={button} type="button" disabled={isLoading} onClick={() => go(5)}>Review saved answers</button> : null}
       </div>

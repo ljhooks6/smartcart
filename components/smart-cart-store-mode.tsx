@@ -68,7 +68,7 @@ export function SmartCartStoreMode({ open, onClose, pantryCheck, groups, checked
     <dialog ref={dialogRef} aria-labelledby={titleId} onCancel={onClose} className="fixed inset-0 m-0 h-[100dvh] max-h-none w-screen max-w-none bg-[#faf7f1] p-0 text-ink backdrop:bg-ink/40">
       <div className="mx-auto flex h-full max-w-3xl flex-col px-4 pb-[max(env(safe-area-inset-bottom),1rem)] pt-[max(env(safe-area-inset-top),1rem)] sm:px-6">
         <header className="flex items-start justify-between gap-4">
-          <div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-pine/65">One department at a time</p><h1 id={titleId} className="mt-1 font-display text-3xl">Store Mode</h1></div>
+          <h1 id={titleId} className="font-display text-3xl">Store Mode</h1>
           <button type="button" onClick={onClose} className="min-h-11 rounded-full border border-pine/20 bg-white px-4 font-semibold text-pine">Exit Store Mode</button>
         </header>
         <div className="mt-4">
@@ -107,11 +107,11 @@ export function SmartCartStoreMode({ open, onClose, pantryCheck, groups, checked
               {active.key === "__extras" ? customItems.filter(item => !onlyRemaining || !item.isChecked).map(item => <li key={item.id} className="rounded-2xl border border-stone-200 bg-white p-4"><label className="flex min-h-14 items-center gap-4"><input type="checkbox" aria-label={`Collect ${item.name}`} checked={item.isChecked} onChange={() => onCheckCustom(item.id, !item.isChecked)} className="h-8 w-8 shrink-0 accent-pine" /><span className={`text-lg font-semibold ${item.isChecked ? "text-ink/50 line-through" : ""}`}>{item.name}</span></label><button type="button" aria-label={`Remove ${item.name}`} onClick={() => onRemoveCustom(item.id)} className="mt-2 min-h-11 text-sm font-semibold text-red-700">Remove</button></li>) : null}
             </ul>
             {remainingInDepartment === 0 ? <p className="mt-4 rounded-2xl bg-green-50 p-4 text-sm font-semibold text-pine">This department is collected.</p> : null}
-          </> : <div className="rounded-2xl border border-dashed border-pine/20 bg-white p-6"><h2 className="font-display text-2xl">Your list is clear</h2><p className="mt-3 text-sm leading-6 text-ink/65">Choose meals or add extras in Shop to build your list. You can undo your latest removal below.</p></div>}
+          </> : <div className="rounded-2xl border border-dashed border-pine/20 bg-white p-6"><h2 className="font-display text-2xl">Your list is clear</h2><p className="mt-3 text-sm leading-6 text-ink/65">Choose meals or add extras in Shop.</p></div>}
         </div>
         <footer className="shrink-0 border-t border-stone-200 pt-3">
           {undoMessage ? <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl bg-white p-3"><p role="status" className="text-sm text-ink/70">{undoMessage}</p><button type="button" onClick={onUndo} className="min-h-11 px-3 font-semibold text-pine underline underline-offset-4">Undo</button></div> : null}
-          {total > 0 && collected === total ? <p className="mb-3 text-center font-semibold text-pine">All purchase items are collected.</p> : null}
+          {total > 0 && collected === total ? <p className="mb-3 text-center font-semibold text-pine">Everything is checked off.</p> : null}
           <div className="flex gap-3"><button type="button" disabled={activeIndex <= 0} onClick={() => chooseDepartment(departments[activeIndex - 1].key)} className="min-h-12 flex-1 rounded-full border border-pine/20 bg-white px-4 text-sm font-semibold text-pine disabled:opacity-40">Previous</button><button type="button" disabled={activeIndex < 0 || activeIndex >= departments.length - 1} onClick={() => chooseDepartment(departments[activeIndex + 1].key)} className="min-h-12 flex-1 rounded-full bg-pine px-4 text-sm font-semibold text-white disabled:opacity-40">Next department</button></div>
         </footer>
       </div>

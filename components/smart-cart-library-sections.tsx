@@ -160,8 +160,8 @@ export function SmartCartLibrarySections({
       </button>
       {isVaultOpen ? (
         <div className="mt-5 rounded-[1.5rem] border border-stone-200 bg-white px-4 py-4 shadow-sm">
-          {isVaultLoading ? <p role="status" className="text-sm text-ink/70">Loading your saved recipes...</p> : null}
-          {vaultLoadError ? <div role="alert" className="mb-4 text-sm text-berry"><p>{vaultLoadError}</p><button type="button" onClick={() => void onRetryVault()} className="mt-3 rounded-full border border-berry/30 px-4 py-2 font-semibold">Retry loading Vault</button></div> : null}
+          {isVaultLoading ? <p role="status" className="text-sm text-ink/70">Loading saved recipes…</p> : null}
+          {vaultLoadError ? <div role="alert" className="mb-4 text-sm text-berry"><p>{vaultLoadError}</p><button type="button" onClick={() => void onRetryVault()} className="mt-3 rounded-full border border-berry/30 px-4 py-2 font-semibold">Try again</button></div> : null}
           {archivedMeals.length > 0 ? (
             <div className="grid gap-3 sm:grid-cols-2">
               {archivedMeals.map((meal) => (
@@ -184,7 +184,7 @@ export function SmartCartLibrarySections({
             </div>
           ) : !isVaultLoading && !vaultLoadError ? (
             <p className="text-sm text-ink/60">
-              No recipes saved to the Vault yet. Use Save to Vault on a dinner or Sweet Treat to keep it for a future week.
+              No recipes yet. Save one to Vault to use it later.
             </p>
           ) : null}
         </div>
@@ -199,30 +199,27 @@ export function SmartCartLibrarySections({
               MealCaddie Plus Preview
             </p>
             <p className="mt-3 font-display text-3xl text-ink">
-              More memory, more control, less dinner math.
-            </p>
-            <p className="mx-auto mt-3 max-w-3xl text-sm leading-7 text-ink/70 sm:text-base">
-              Free includes useful weekly planning. Plus adds more AI plans, cloud pantry memory, advanced Cuisine Vibe, expanded recipe storage and enhanced meal refinement.
+              What Plus adds
             </p>
           </div>
 
           <div className="mt-6 grid gap-3 sm:grid-cols-2">
             {[
               {
-                title: "Remember the kitchen",
-                copy: "Keep more pantry context across weeks so planning starts with fewer repeated choices.",
+                title: "Pantry sync",
+                copy: "Keep Pantry for later weeks and across devices.",
               },
               {
-                title: "Shape the meal vibe",
-                copy: "Cuisine direction and stronger refinement tools make generated meals feel more personal.",
+                title: "Choose a cuisine",
+                copy: "Pick a cuisine and get more ways to fine-tune meals.",
               },
               {
-                title: "Grow the vault",
-                copy: `Free keeps ${vaultLimit} saved recipes. Plus gives your go-to meals more room.`,
+                title: "Save more recipes",
+                copy: `Free saves ${vaultLimit} recipes. Plus gives you more room.`,
               },
               {
-                title: "More planning flexibility",
-                copy: "Free includes 5 weekly AI plans; Plus includes 20. Breakfast and lunch planning are planned for a future update. Existing saved meals remain available.",
+                title: "More plans",
+                copy: "Free gives you 5 AI plans a week. Plus gives you 20.",
               },
             ].map((feature) => (
               <div

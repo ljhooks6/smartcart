@@ -594,7 +594,7 @@ export function SmartCartApp() {
       const source=current?.owner===planOwner?current:stored?.owner===planOwner?stored:null;
       if(source?.householdRevision===snapshot.revision&&current?.owner===planOwner)return current;
       const form=source?reconcileHousehold({...initialFormState,...source.form},snapshot,source.householdBasis,source.weeklyOverrides):{...initialFormState,...(snapshot.preferences.complete?weeklyHouseholdDefaults(snapshot.preferences):{})};
-      return {owner:planOwner,form:{...form,pantryItems:"",includeBreakfast:false,includeLunch:false},step:source&&Number.isInteger(source.step)?Math.min(5,Math.max(0,source.step)):0,returning:!!source||snapshot.preferences.complete,householdBasis:snapshot.preferences,householdRevision:snapshot.revision,weeklyOverrides:Array.isArray(source?.weeklyOverrides)?source.weeklyOverrides.filter(key=>typeof key==="string"):[],originalUnreadableDiet:source?.originalUnreadableDiet??(source?.form&&typeof source.form.diet!=="string"?source.form.diet:undefined),settingsNotice:snapshot.malformed?"Saved kitchen settings need review. Your original data and weekly draft are preserved.":source?"Current kitchen restrictions are included below. Deliberate weekly choices are kept; unchanged inherited defaults follow your kitchen settings. Saved meals are unchanged.":""};
+      return {owner:planOwner,form:{...form,pantryItems:"",includeBreakfast:false,includeLunch:false},step:source&&Number.isInteger(source.step)?Math.min(5,Math.max(0,source.step)):0,returning:!!source||snapshot.preferences.complete,householdBasis:snapshot.preferences,householdRevision:snapshot.revision,weeklyOverrides:Array.isArray(source?.weeklyOverrides)?source.weeklyOverrides.filter(key=>typeof key==="string"):[],originalUnreadableDiet:source?.originalUnreadableDiet??(source?.form&&typeof source.form.diet!=="string"?source.form.diet:undefined),settingsNotice:snapshot.malformed?"Review your saved kitchen settings. Your draft and original settings are kept.":source?"Your latest kitchen restrictions apply. We kept your weekly choices and saved meals.":""};
     });
     if (user) try {
       const key = `mealcaddie-household-ready:${user.id}`;
@@ -1116,7 +1116,7 @@ export function SmartCartApp() {
     {generatedPlan.planning_notice ? <p className="mb-3 text-sm font-semibold text-pine">{generatedPlan.planning_notice}</p> : null}
     <p className="hidden md:block text-sm font-semibold text-pine">{(["dinner", "breakfast", "lunch"] as const).map((kind) => { const count = [...generatedPlan.meals, ...weeklyMenu].filter((meal) => getMealKind(meal) === kind).length; return count ? `${count} ${kind} options` : null; }).filter(Boolean).join(" · ")} · {generatedPlan.desserts.length + savedDesserts.length} sweet treats · {candidatePlan.skippedGroceryList.length} pantry ingredients used</p>
     <p className="text-sm font-semibold text-pine md:hidden">Your meal options are ready.</p>
-    <p className="hidden md:block mt-2 text-sm leading-6 text-ink/65">Choose the meals you want to cook. Your Week tracks your choices and the groceries they need. Check pantry quantities before cooking.</p>
+    <p className="hidden md:block mt-2 text-sm leading-6 text-ink/65">Choose meals to add to your week. Check pantry amounts before cooking.</p>
     <button type="button" onClick={() => navigateToStage("week")} className="mt-4 rounded-full bg-pine px-5 py-3 text-sm font-semibold text-white">Review Your Week</button>
   </div> : null;
 
@@ -1160,8 +1160,8 @@ export function SmartCartApp() {
 
   async function submitPlan(applyUpgrades = false) {
     const fresh=await household.refresh();
-    if(!fresh){setValidationError("Your current kitchen settings could not be checked. Your draft is preserved. Retry later.");return false;}
-    if(ownedPlanning?.householdRevision!==fresh.revision){setPlanning(current=>current?.owner===planOwner?{...current,form:reconcileHousehold(current.form,fresh,current.householdBasis,current.weeklyOverrides),householdRevision:fresh.revision,householdBasis:fresh.preferences,step:5,settingsNotice:"Your kitchen preferences changed. Review the updated effective settings before generating."}:current);setValidationError("Kitchen preferences changed. Review the current settings, then generate again.");return false;}
+    if(!fresh){setValidationError("We couldn’t check your kitchen settings. Your draft is safe. Try again later.");return false;}
+    if(ownedPlanning?.householdRevision!==fresh.revision){setPlanning(current=>current?.owner===planOwner?{...current,form:reconcileHousehold(current.form,fresh,current.householdBasis,current.weeklyOverrides),householdRevision:fresh.revision,householdBasis:fresh.preferences,step:5,settingsNotice:"Your kitchen settings changed. Review them before making a plan."}:current);setValidationError("Review your updated kitchen settings, then try again.");return false;}
     if (generationInFlight.current) return false;
     setValidationError(null);
     setRequestError(null);
@@ -1180,7 +1180,7 @@ export function SmartCartApp() {
     }
 
     if (formState.mealSourceMode === "pantry-only" && pantryNeedsConfirmation) {
-      setValidationError("Review your current measurements in Pantry before planning with Pantry Only.");
+      setValidationError("Check your current amounts in Pantry before using Pantry Only.");
       return;
     }
     if (formState.mealSourceMode === "pantry-only" && combinedPantryItems.length === 0) {
@@ -1445,7 +1445,7 @@ export function SmartCartApp() {
         return;
     }
     if (isVaultLoading || vaultLoadError) {
-      showToast("Your Vault has not finished loading. Open Vault and retry before saving another recipe.", "info");
+      showToast("Vault is still loading. Open it, then try saving again.", "info");
       return;
     }
 
@@ -1860,7 +1860,7 @@ export function SmartCartApp() {
       ? `This will move ${confirmDialog.meal.name} into your Cook lineup for this week and use it to help build your shopping list.`
       : confirmDialog?.kind === "stashToVault"
         ? `This will remove ${confirmDialog.meal.name} from the active plan and save it in your Recipe Vault so you can bring it back later.`
-        : "This will clear your form and active Cook lineup, but your Recipe Vault will remain safe.";
+        : "Clear your planning answers and meals for this week? Your Vault recipes will stay.";
 
   const confirmDialogConfirmLabel =
     confirmDialog?.kind === "permanentDelete"
@@ -2241,7 +2241,7 @@ export function SmartCartApp() {
         ...activeDessertRows,
       ];
 
-      if(canPersistPantryMemory&&!pantryCloudReady)throw new Error("Pantry quantity storage is not yet available. Your device draft is preserved; the reviewed database update is required before cloud sync.");
+      if(canPersistPantryMemory&&!pantryCloudReady)throw new Error("Pantry couldn’t sync. Your draft is still on this device.");
       const pantryToSave=canPersistPantryMemory && (!cloud || pantryDirty) ? pantryPayload : null;
       const revision=await saveWeekToCloud(userId, weeklyMenuRows, pantryToSave, pantryToSave ? cloud?.revision : undefined);
       if (currentUserId.current !== userId) return;
@@ -2620,12 +2620,12 @@ export function SmartCartApp() {
         </PlannerPanel>
         <PlannerPanel view="week" active={activeView === "week"}>{weekDashboard}</PlannerPanel>
             <PlannerPanel view="pantry" active={activeView === "pantry"}>
-          <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Track what you have on hand. Save your week and Pantry to sync across devices." : "Track what you have on hand. Confirmed purchases stay on this device. Plus syncs Pantry across devices."}</p>
+          <p className="mb-4 max-w-xl text-sm text-ink/75">{canPersistPantryMemory ? "Save your week to sync Pantry across devices." : "Purchases stay on this device. Plus syncs Pantry across devices."}</p>
           {kitchenLoadError && canPersistPantryMemory ? <p role="alert" className="mb-3 rounded-xl border border-berry/25 bg-white p-3 text-sm">{kitchenLoadError}</p> : null}
           {inventoryNotice?.owner===planOwner ? <p role="status" className="mb-3 text-sm text-pine">{inventoryNotice.text}</p> : null}
           {olderPantryDraft?.owner===planOwner ? <details className="mb-3 rounded-xl border border-pine/15 bg-white p-3">
             <summary className="min-h-11 cursor-pointer font-semibold text-pine">Compare earlier Pantry edits</summary>
-            <p className="mb-2 text-sm">These earlier edits were kept separately. Check actual stock before entering any of these amounts.</p>
+            <p className="mb-2 text-sm">Check what’s on hand before using these earlier amounts.</p>
             <ul className="space-y-1 text-sm">{olderPantryDraft.entries.map(entry=><li key={entry.name}>{entry.name} · {stockLabel(entry)}</li>)}</ul>
           </details> : null}
           {device.state && device.needsConfirmation && !remeasureReady ? <section aria-labelledby="purchased-stock-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
@@ -2643,7 +2643,7 @@ export function SmartCartApp() {
           {device.state && (pantryDirty || remeasureReady) && (!device.needsConfirmation || remeasureReady) ? <button type="button" className="mb-3 min-h-11 rounded-full bg-pine px-4 text-sm font-semibold text-white" onClick={()=>void saveFreePantry()} disabled={savingDevicePantry}>Save pantry edits on this device</button> : null}
           {!device.state && freeActivePantry.recovered ? <section aria-labelledby="pantry-recovery-title" className="mb-4 rounded-2xl border border-pine/25 bg-white p-4">
             <h2 id="pantry-recovery-title" className="font-display text-xl text-pine">Review amounts from this device</h2>
-            <p className="mt-2 text-sm">These are measurements from your active plan. Check what is still on hand. Your current pantry edits take priority.</p>
+            <p className="mt-2 text-sm">Check what’s left before using these saved amounts. Your latest edits take priority.</p>
             <details className="mt-2 text-sm"><summary className="min-h-11 cursor-pointer py-3 font-semibold text-pine">See remembered amounts</summary>
               <ul className="space-y-1 pb-2">{freeActivePantry.recovered.current.map(item=><li key={item.name}>{item.name} · {item.quantity===undefined?"Amount unknown":formatQuantity({value:item.quantity,unit:item.unit??""})}</li>)}</ul>
             </details>
@@ -2656,7 +2656,7 @@ export function SmartCartApp() {
               <button type="button" className="min-h-11 px-3 font-semibold text-pine underline" onClick={()=>freeActivePantry.clear()}>Forget remembered amounts</button>
             </div>
           </section>:null}
-          {freeActivePantry.storageFailed?<p role="status" className="mb-3 text-sm text-berry">This browser could not remember the active plan pantry. Enter current amounts again after restarting.</p>:null}
+          {freeActivePantry.storageFailed?<p role="status" className="mb-3 text-sm text-berry">This browser couldn’t save your pantry. Enter current amounts after restarting.</p>:null}
           <div>
             {activeView === "pantry" ? (
               pantrySnapshot.owner === planOwner && pantrySnapshot.ready
