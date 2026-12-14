@@ -56,10 +56,10 @@ function PantryDetails({ entry, need, onChange, onRemove, onDone }: {
           {formChoices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
         </select>
       </label>
-      <p className="mt-1 text-xs">Confirming the form clears the old amount. Measure the ingredient in its confirmed form.</p>
+      <p className="mt-1 text-xs">Changing the form clears the old amount. Measure the food again.</p>
       <button className={button} type="button" disabled={!formChoice} onClick={() => {
         if (formChoices.includes(formChoice)) onChange({ name: formChoice, status: entry.status });
-      }}>Confirm preparation form</button>
+      }}>Confirm form</button>
     </div>}
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label htmlFor={`${id}-quantity`} className="min-w-0 text-sm">Quantity (optional)
@@ -81,10 +81,10 @@ function PantryDetails({ entry, need, onChange, onRemove, onDone }: {
     </label>
     {error ? <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-berry">{error}</p> : null}
     {need ? <div className="mt-3 text-sm"><p>Selected recipes use: {need.needed_amount}</p>
-      {entry.confirmedFor === need.requirement_key ? <p className="font-semibold text-pine">Enough confirmed for the current selection</p> : entry.quantity === undefined ? <button type="button" onClick={() => onChange({ ...entry, confirmedFor: need.requirement_key })} className={`${button} mt-1 underline`}>I have enough for this week</button> : null}
+      {entry.confirmedFor === need.requirement_key ? <p className="font-semibold text-pine">Enough for this week</p> : entry.quantity === undefined ? <button type="button" onClick={() => onChange({ ...entry, confirmedFor: need.requirement_key })} className={`${button} mt-1 underline`}>I have enough for this week</button> : null}
     </div> : null}
-    <p className="mt-2 text-xs leading-5 text-ink/75">Stock labels do not measure an amount. Choose the unit you measured; changing units does not convert the quantity.</p>
-    {entry.unit && isPackageUnit(entry.unit) ? <p className="mt-1 text-xs leading-5">Package size is unknown. A bottle or can cannot be converted to cups or grams automatically.</p> : null}
+    <p className="mt-2 text-xs leading-5 text-ink/75">Stock labels don’t give an amount. Changing the unit keeps the number as entered.</p>
+    {entry.unit && isPackageUnit(entry.unit) ? <p className="mt-1 text-xs leading-5">Measure what’s in the package to use cups or grams.</p> : null}
     <div className="mt-3 flex flex-wrap justify-between gap-2">
       <button type="button" aria-label={`Remove ${entry.name} from pantry`} onClick={onRemove} className={`${button} text-berry underline`}>Remove</button>
       <button type="button" onClick={() => { if (commitAmount()) onDone(); }} className={`${button} border border-pine/30 bg-white`}>Done editing</button>
@@ -224,7 +224,7 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
     <div className={styles.pantrySearch}>
       <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="6" /><path d="m15 15 6 6" /></svg>
       <input ref={searchRef} id={id} className={control} type="search" value={query} maxLength={200}
-        aria-describedby={`${id}-help ${id}-status`} aria-controls={searching ? `${id}-results` : undefined}
+        aria-describedby={`${id}-status`} aria-controls={searching ? `${id}-results` : undefined}
         onChange={event => { setQuery(event.target.value); setExpanded(null); setSearchLimit(PANTRY_PAGE_SIZE); setMessage(""); }}
         onKeyDown={event => {
           if (event.key === "Enter") event.preventDefault();
@@ -232,8 +232,8 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
           if (event.key === "Escape") { event.preventDefault(); setQuery(""); setExpanded(null); }
         }} placeholder="e.g., chickpeas or olive oil" />
     </div>
-    <p id={`${id}-help`} className="mt-2 text-sm text-ink/75">Search your pantry and ingredient suggestions. An unknown amount still needs a quantity check.</p>
-    <p id={`${id}-status`} role="status" aria-live="polite" className="mt-2 text-sm font-medium">{message || (searching ? `${matches.length} matches, ordered by relevance. Already-added ingredients have Edit.` : "")}</p>
+    {unknownCount > 0 && !searching ? <p className="mt-2 text-sm text-ink/75">Check unknown amounts before cooking.</p> : null}
+    <p id={`${id}-status`} role="status" aria-live="polite" className="mt-2 text-sm font-medium">{message || (searching ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}.` : "")}</p>
     </div>
     {searching ? <div onKeyDown={event => { if (event.key === "Escape" && event.target instanceof HTMLButtonElement) { event.preventDefault(); setQuery(""); setExpanded(null); searchRef.current?.focus(); } }}>
       <ul id={`${id}-results`} ref={resultsRef} aria-label="Ingredient search results" className="space-y-2">
@@ -244,14 +244,13 @@ export function SmartCartPantryEditor({ entries, options, onChange, requirements
         </li>)}
         {canAddCustom ? <li><button type="button" onClick={() => add(query.trim())} className={`${button} w-full break-words border border-pine/30 bg-orange-50 text-left`}>Add custom ingredient: {query.trim()}</button></li> : null}
       </ul>
-      {matches.some(match => !!match.entry) ? <p className="mt-2 text-xs text-ink/75">Ingredients with Edit are already added to your pantry.</p> : null}
       {matches.length > searchLimit ? <button type="button" className={`${button} mt-2 underline`} onClick={() => setSearchLimit(current => current + PANTRY_PAGE_SIZE)}>Show more matches ({matches.length - searchLimit} remaining)</button> : null}
       {!matches.length && !canAddCustom ? <p className="text-sm">Enter an ingredient name to see suggestions.</p> : null}
       <button type="button" className={`${button} mt-2 underline`} onClick={() => { setQuery(""); setExpanded(null); searchRef.current?.focus(); }}>Clear search</button>
     </div> : <>
       {entries.length ? <KitchenFilter label="Filter pantry by measured amount" value={amountFilter} choices={amountFilters} onChange={next => { setExpanded(null); setAmountFilter(next); }} /> : null}
-      {!entries.length ? <p className={styles.empty}>Your pantry is empty. Search above to add an ingredient.</p> : null}
-      {entries.length && !entries.some(entry => matchesPantryAmount(amountFilter, entry)) ? <p role="status" className={styles.empty}>No pantry ingredients match this filter.</p> : null}
+      {!entries.length ? <p className={styles.empty}>Search above to add your first ingredient.</p> : null}
+      {entries.length && !entries.some(entry => matchesPantryAmount(amountFilter, entry)) ? <p role="status" className={styles.empty}>No ingredients match this filter.</p> : null}
       <div className={styles.pantryGroups}>
       {groups.map((group, index) => {
         const visibleEntries = group.entries.filter(entry => matchesPantryAmount(amountFilter, entry));

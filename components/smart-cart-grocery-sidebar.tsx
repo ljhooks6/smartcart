@@ -143,11 +143,11 @@ export function SmartCartGrocerySidebar({
                 </GroceryDetails>
               </li>;
             })}</ul>
-          </section>) : <p className={styles.empty}>{filter === "all" ? "Groceries appear when you choose meals. You can add shopping extras below." : filter === "collected" ? "No collected groceries yet." : "No outstanding groceries."}</p>}
+          </section>) : <p className={styles.empty}>{filter === "all" ? "Choose meals to build your list, or add extras." : filter === "collected" ? "No collected groceries yet." : "No outstanding groceries."}</p>}
         </section>
         <section className={styles.card} aria-label="Shopping extras">
           <h2 ref={extrasHeading} tabIndex={-1} className={styles.focusTarget}>Shopping extras</h2>
-          <p className={styles.lede}>Add anything you want to remember. Extras stay outside the meal budget.</p>
+          <p className={styles.lede}>Extras don’t count toward your meal budget.</p>
           {visibleExtras.length ? <ul>{visibleExtras.map(item => <li key={item.id} className={styles.row} data-collected={item.isChecked || undefined}>
             <div className="flex flex-wrap items-center justify-between gap-x-3">
               <label><input type="checkbox" aria-label={`Collect ${item.name}`} checked={item.isChecked} onChange={() => {
@@ -165,7 +165,7 @@ export function SmartCartGrocerySidebar({
             event.preventDefault();
             if (!newCustomItem.trim()) return;
             if (!onAddCustomItem(newCustomItem)) {
-              setExtrasMessage("The list is still loading. Try adding the item again in a moment.");
+              setExtrasMessage("Your list is still loading. Try again in a moment.");
               return;
             }
             if (filter === "collected") setFilter("all");
@@ -182,7 +182,7 @@ export function SmartCartGrocerySidebar({
       <aside className={styles.shoppingAside} aria-label="Shopping information">
         {skippedGroceriesByCategory.length ? <details className={styles.card}>
           <summary ref={coveredHeading} className="min-h-11 cursor-pointer py-2 font-semibold text-pine">Covered by pantry</summary>
-          <p className={styles.lede}>Compatible measured amounts or your confirmation cover these items for the current selection.</p>
+          <p className={styles.lede}>Your measured stock or stock check covers these meals.</p>
           {skippedGroceriesByCategory.map(([category, rows]) => <section className={styles.category} key={category}>
             <h3>{category}</h3>
             <ul>{rows.map(item => <li key={item.item_key} className={styles.row}>
@@ -198,7 +198,7 @@ export function SmartCartGrocerySidebar({
           <h2>Meal budget</h2>
           <p className="mt-2 font-semibold">{hasUnknownPrices ? "Estimate unavailable" : formatCurrency(totalCost)} / {formatCurrency(parsedBudget)}</p>
           <p className={budgetStatusTextClass}>{budgetStatusLabel}</p>
-          {hasUnknownPrices ? <p className={styles.lede}>Confirm package sizes and prices at your store. An incomplete estimate cannot verify your budget.</p> : <>
+          {hasUnknownPrices ? <p className={styles.lede}>Check package sizes and store prices before using this estimate.</p> : <>
             <div className="mt-3 h-3 overflow-hidden rounded-full bg-stone-200"><div className={`h-full ${budgetProgressBarClass}`} style={{ width: `${budgetPercentage}%` }} /></div>
             <p className={styles.lede}>{Math.round(rawBudgetPercentage)}% of budget used</p>
           </>}

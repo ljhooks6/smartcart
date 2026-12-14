@@ -29,10 +29,10 @@ function render(file, props, {failure=false, seeds=[]}={}) {
 }
 test('real registration and returning-login screens distinguish password-first enrollment without leaking account data',()=>{
  const registration=render('components/credential-access.tsx',{mode:'register',enabled:true});
- for(const text of ['username, email and password','Google and email-link registration are not available','do not create a replacement account','explicit invitation acceptance'])assert.ok(registration.html.includes(text),text);
+ for(const text of ['email on your invitation','username and password','verify your email','return to your invitation and accept it','Already have an account? Use your usual sign-in method.'])assert.ok(registration.html.includes(text),text);
  assert.equal(registration.buttons.some(b=>b.children==='Continue with Google'),false);
  const login=render('components/credential-access.tsx',{mode:'login',enabled:true},{failure:true});
- assert.match(login.html,/Google and email links sign in to established accounts only/);
+ assert.match(login.html,/Google and email links are for existing accounts/);
  assert.match(login.html,/Sign-in could not finish/);assert.match(login.html,/role="alert"/);
  assert.ok(login.buttons.some(b=>b.children==='Continue with Google'));
  assert.ok(login.buttons.some(b=>b.children==='Email me a sign-in link instead'));

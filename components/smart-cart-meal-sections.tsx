@@ -111,7 +111,7 @@ export function SmartCartMealSections({
           ) : null}
         </div>
 
-        <p className="mb-4 text-sm text-ink/60 md:hidden">Check the details, then add your picks to This Week. Open recipes in Cook.</p>
+        <p className="mb-4 text-sm text-ink/60 md:hidden">Add meals you want to cook this week.</p>
         <div className="md:mt-6 space-y-6">
           {(["dinner", "breakfast", "lunch"] as const).map((kind) => {
             const options = generatedPlan.meals.map((meal, index) => ({ meal, index })).filter(({ meal }) => getMealKind(meal) === kind);
@@ -148,7 +148,7 @@ export function SmartCartMealSections({
                 </div>
 
                 <div className="space-y-3 p-4 sm:space-y-4 sm:p-5">
-                  {meal.cookMethod ? <p className="text-sm font-semibold text-pine">Guided method · check stock before cooking</p> : null}
+                  {meal.cookMethod ? <p className="text-sm font-semibold text-pine">Check pantry amounts before cooking</p> : null}
                   <SmartCartMealDetails expanded={expandedDetailCards.has(mealCardKey)} onToggle={() => onToggleCardDetails(mealCardKey)} description={meal.description} notes={safeTrim(meal.notes)} />
                   <SmartCartMealActions
                     inThisWeek={savedMealKeys.has(mealVersionKey(meal))}

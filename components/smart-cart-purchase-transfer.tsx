@@ -102,9 +102,9 @@ export function SmartCartPurchaseTransfer({owner,mode,revision,entries,receipts,
     if (!retry) {
       if (blocked || operation.revision!==revision || (operation.kind==="purchase" && operation.lines.some(line=>
         !candidates.some(candidate=>candidate.source===line.source && candidate.fingerprint===draft.find(row=>row.source===line.source)?.fingerprint)
-      ))) { setError("Shopping or Pantry changed. Go back and review the current amounts before confirming."); return; }
+      ))) { setError("Your list or pantry changed. Review the latest amounts before confirming."); return; }
       try { rememberPendingInventory(window.localStorage,owner,mode,operation); }
-      catch { setError("This device couldn’t keep a recovery reference. No stock was changed.");return; }
+      catch { setError("This device couldn’t save the review. Your pantry is unchanged.");return; }
     }
     claim.current=true;setBusy(true);setError("");
     try {
@@ -115,7 +115,7 @@ export function SmartCartPurchaseTransfer({owner,mode,revision,entries,receipts,
       const known=reason instanceof InventoryError || reason instanceof InventoryRequestFailure && ["stale","conflict","invalid","unavailable"].includes(reason.code ?? "");
       if(known) settlePending(operation.id);
       else setPending(operation);
-      setError(reason instanceof Error ? reason.message : "The result is unknown. Recover this confirmation before starting another.");
+      setError(reason instanceof Error ? reason.message : "We couldn’t tell if this saved. Check this purchase before adding another.");
     } finally { claim.current=false;setBusy(false); }
   }
 
@@ -128,14 +128,14 @@ export function SmartCartPurchaseTransfer({owner,mode,revision,entries,receipts,
 
   return <section aria-labelledby="purchases-title" className="rounded-2xl border border-pine/15 bg-white p-4 sm:p-5">
     <h2 id="purchases-title" className="font-display text-xl text-pine">Add purchases to Pantry</h2>
-    <p className="mt-1 text-sm leading-6">Check off groceries as you shop. Review the food you actually bought and enter the amount before adding it to Pantry.</p>
+    <p className="mt-1 text-sm leading-6">Enter how much you bought before adding it.</p>
     {mode==="device" ? <p className="text-sm leading-6 text-ink/70">Purchases and receipts stay on this device.</p> : null}
     {blocked ? <p className="mt-2 text-sm text-berry">{blocked} <button type="button" onClick={onPantry} className="min-h-11 font-semibold underline">Open Pantry</button></p> : null}
-    <button type="button" className={`mt-3 ${primary}`} onClick={begin} disabled={!pending && (!candidates.length || Boolean(blocked))}>{pending ? "Recover purchase transfer" : "Review collected food"}</button>
-    {receipts.length ? <details className="mt-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-pine">Recent Pantry receipts</summary>
+    <button type="button" className={`mt-3 ${primary}`} onClick={begin} disabled={!pending && (!candidates.length || Boolean(blocked))}>{pending ? "Check pending purchase" : "Review purchases"}</button>
+    {receipts.length ? <details className="mt-4"><summary className="min-h-11 cursor-pointer py-2 font-semibold text-pine">Recent purchases</summary>
       <ul className="divide-y divide-pine/10">{receipts.slice(0,20).map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span>{actionTitle(item)} · {new Date(item.at).toLocaleDateString()} · {item.changes.length} {item.changes.length===1?"item":"items"}</span><button type="button" className={secondary} aria-label={`Open ${actionTitle(item).toLowerCase()} ${item.revision}`} onClick={()=>showReceipt(item)}>View receipt</button></li>)}</ul>
     </details> : null}
-    <SmartCartDialog open={open} busy={busy} title="Review pantry purchase" onClose={()=>setOpen(false)} description="Only confirmed items change your stock. Your other checkmarks stay as they are.">
+    <SmartCartDialog open={open} busy={busy} title="Review pantry purchase" onClose={()=>setOpen(false)} description="Only items you confirm are added. Your other checkmarks stay.">
       <h3 tabIndex={-1} ref={stageHeading} className="mb-3 font-display text-xl text-pine">{stage==="receipt" ? actionTitle(receipt!) : stage==="pending" ? "Recover your confirmation" : stage==="review" ? "Check the stock changes" : "What did you buy?"}</h3>
       {error ? <p ref={errorFocus} tabIndex={-1} role="alert" className="mb-3 rounded-xl bg-cream p-3 text-sm text-berry">{error}</p> : null}
       {receipt ? <>
@@ -144,18 +144,18 @@ export function SmartCartPurchaseTransfer({owner,mode,revision,entries,receipts,
         <StockChanges changes={receipt.changes} />
         <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={primary} onClick={()=>setOpen(false)}>Done</button>
           {receipt.command.kind==="purchase" && receipt.revision===revision && !blocked ? <button type="button" className={secondary} onClick={()=>reviewCorrection(receipt)}>Review correction</button> : null}</div>
-        {receipt.command.kind==="purchase" && receipt.revision!==revision ? <p className="mt-3 text-sm">Stock changed after this purchase. Measure current stock and edit it in Pantry if a correction is needed.</p> : null}
+        {receipt.command.kind==="purchase" && receipt.revision!==revision ? <p className="mt-3 text-sm">Your amounts have changed. Measure what’s left and update Pantry if needed.</p> : null}
       </> : pending ? <>
-        <p className="mb-4">Check the same confirmation for its result. It can only change stock once.</p>
-        <button type="button" className={primary} disabled={busy} onClick={()=>void commit(pending,true)}>{busy?"Checking…":"Recover this transfer"}</button>
+        <p className="mb-4">Check whether this purchase saved. It won’t be added twice.</p>
+        <button type="button" className={primary} disabled={busy} onClick={()=>void commit(pending,true)}>{busy?"Checking…":"Check purchase"}</button>
       </> : command ? <>
-        {command.kind==="correction" ? <p className="mb-3">Use this when a purchase was entered by mistake. The original receipt stays in your history.</p> : null}
+        {command.kind==="correction" ? <p className="mb-3">Correct a mistaken purchase. The original receipt stays in your history.</p> : null}
         <StockChanges changes={preview} />
         <div className="mt-4 flex flex-wrap gap-2">
           <button type="button" className={primary} disabled={busy} onClick={()=>void commit(command)}>{busy ? "Saving…" : command.kind==="purchase" ? "Confirm and add to Pantry" : "Confirm correction"}</button>
           <button type="button" className={secondary} disabled={busy} onClick={()=>{setCommand(null);setError("");}}>Back</button>
         </div>
-        {error ? <button type="button" className="mt-2 min-h-11 text-sm font-semibold text-pine underline" onClick={()=>{setCommand(null);setError("");void onRefresh().catch(()=>setError("Could not refresh Pantry."));}}>Refresh Pantry and keep this review</button> : null}
+        {error ? <button type="button" className="mt-2 min-h-11 text-sm font-semibold text-pine underline" onClick={()=>{setCommand(null);setError("");void onRefresh().catch(()=>setError("Could not refresh Pantry."));}}>Refresh pantry amounts</button> : null}
       </> : <div className="space-y-3">
         {draft.map(row=>{
           const forms=purchaseForms(row.name);
@@ -164,15 +164,15 @@ export function SmartCartPurchaseTransfer({owner,mode,revision,entries,receipts,
           return <fieldset key={row.source} className="min-w-0 rounded-xl border border-pine/20 p-3">
             <legend className="max-w-full break-words px-1 font-semibold">{row.name}</legend>
             {row.shortage ? <p className="text-sm text-ink/65">Shopping list needs {row.shortage}.</p> : null}
-            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-5 w-5 accent-pine" checked={row.chosen} onChange={event=>edit(row.source,{chosen:event.target.checked})} /> Include {row.name} in this transfer</label>
+            <label className="flex min-h-11 items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-5 w-5 accent-pine" checked={row.chosen} onChange={event=>edit(row.source,{chosen:event.target.checked})} /> Include {row.name} in this purchase</label>
             {row.chosen ? <div className="space-y-2">
-              {forms.length ? <label className="block text-sm">Preparation form<select className={input} value={row.form} onChange={event=>edit(row.source,{form:event.target.value,existing:""})}><option value="">Choose a form</option>{forms.map(form=><option key={form}>{form}</option>)}</select></label> : null}
+              {forms.length ? <label className="block text-sm">Form you bought<select className={input} value={row.form} onChange={event=>edit(row.source,{form:event.target.value,existing:""})}><option value="">Choose a form</option>{forms.map(form=><option key={form}>{form}</option>)}</select></label> : null}
               <div className="grid gap-2 sm:grid-cols-2">
                 <label className="min-w-0 text-sm">Amount bought<input inputMode="decimal" maxLength={25} className={input} value={row.amount} onChange={event=>edit(row.source,{amount:event.target.value})} placeholder="e.g. 500 or 1/2" /></label>
                 <label className="min-w-0 text-sm">Unit<select className={input} value={row.unit} onChange={event=>edit(row.source,{unit:event.target.value as PurchaseUnit,existing:""})}>{purchaseUnits.map(unit=><option value={unit} key={unit}>{label(unit)}</option>)}</select></label>
               </div>
               <p className="text-sm text-ink/70">Current Pantry: {stockLabel(before ?? null)}.</p>
-              {before && before.quantity===undefined ? <label className="block text-sm">Measured amount already at home ({label(row.unit)})<input inputMode="decimal" maxLength={25} className={input} value={row.existing} onChange={event=>edit(row.source,{existing:event.target.value})} /><small className="block">Measure what was already there. Enter zero only if you checked that none remains.</small></label> : null}
+              {before && before.quantity===undefined ? <label className="block text-sm">Amount already at home ({label(row.unit)})<input inputMode="decimal" maxLength={25} className={input} value={row.existing} onChange={event=>edit(row.source,{existing:event.target.value})} /><small className="block">Measure what was there. Use zero only if you checked and found none.</small></label> : null}
             </div> : null}
           </fieldset>;
         })}

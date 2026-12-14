@@ -18,7 +18,7 @@ export function SmartCartScheduleDialog({ meal, meals = [], editing = false, onC
         setError(result.message);
         return;
     } submitted.current=true;onAdd(day, mode); }
-    return <SmartCartDialog open title="Plan this meal" description="Choose a day. Occupied days show their dinner. Moving or swapping changes only your schedule, not recipes or AI allowance." onClose={onClose}><h3 className="font-display text-2xl">{meal.name}</h3>
+    return <SmartCartDialog open title="Plan this meal" description="Choose a day. Moving or swapping meals only changes your schedule." onClose={onClose}><h3 className="font-display text-2xl">{meal.name}</h3>
  <fieldset className="mt-4 space-y-2"><legend className="font-semibold">Cooking day</legend><label className="flex min-h-12 items-center gap-3 rounded-xl border p-3"><input type="radio" name="cooking-day" checked={!day} onChange={() => { setDay(undefined); setError(""); }}/>Flexible — no day assigned</label>
  {days.map(d => <label key={d.day} className="flex min-h-12 items-start gap-3 rounded-xl border p-3"><input className="mt-1" type="radio" name="cooking-day" checked={day === d.day} onChange={() => { setDay(d.day); setError(""); }}/><span><strong>{d.day}</strong><span className="block text-sm">{d.meals.length ? `Occupied — ${d.meals.map(m => m.name).join(", ")}` : "Available"}</span></span></label>)}</fieldset>
  {occupied.length ? <p className="mt-3 text-sm">An explicit swap sends {occupied.map(m => m.name).join(", ")} to {meal.scheduledDay ?? "Flexible (no assigned day)"}. Nothing will be overwritten silently.</p> : null}

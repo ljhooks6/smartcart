@@ -70,7 +70,7 @@ test('Today handles empty, pending and blocked owner states without inventing a 
   assert.match(render(), /No meals scheduled yet/);
   assert.match(render(), /Plan your week/);
   assert.match(render({ isPlanning: true }), /View planning progress/);
-  assert.match(render({ isPlanning: true, onReviewRecovery: noop }), /Review current kitchen preferences/);
+  assert.match(render({ isPlanning: true, onReviewRecovery: noop }), /Review kitchen settings/);
   assert.doesNotMatch(render({ isPlanning: true, onReviewRecovery: noop }), /View planning progress/);
 });
 

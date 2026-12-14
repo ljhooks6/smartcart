@@ -10,16 +10,16 @@ export type FirstUseGuidanceProps = {
 
 const guidance = {
   cook: {
-    title: "Your meals for This Week",
-    body: "Add meals to This Week and choose when to make them. Change Cook on anytime. View Recipe lets you check off ingredients and follow cooking steps. More keeps extra details, Save to Vault, and Cooked It together. Cooked It marks a meal finished and updates the shopping list.",
+    title: "How to cook from your plan",
+    body: "Pick a day, then open the recipe to cook. Marking a meal cooked updates your shopping list.",
   },
   vault: {
     title: "Keep recipes for another week",
-    body: "Save to Vault moves a meal or Sweet Treat out of your active week and keeps it here for later. Add to This Week adds it to Cook and your shopping list while keeping your Vault favorite for future weeks.",
+    body: "Moving a meal to Vault takes it out of your week. Adding it back keeps a copy in Vault and updates your shopping list.",
   },
   shop: {
     title: "Shop for the meals you chose",
-    body: "Your list follows This Week. Check your kitchen against Skipped ingredients and add back anything you need. Enter Store Mode for large checkboxes, department navigation, and Undo. Shopping progress stays on this device.",
+    body: "Check skipped items before shopping. Use Store Mode to shop by department. Checkmarks stay on this device.",
   },
 } satisfies Record<GuidanceArea, { title: string; body: string }>;
 

@@ -31,7 +31,7 @@ test('Review renders parsed dietary labels and malformed warnings without exposi
   const review=renderToStaticMarkup(React.createElement(SmartCartContextForm,{...props,formState:{...props.formState,diet}}));
   assert.match(review,/role="alert"/);assert.doesNotMatch(review,/MealCaddie dietary settings v1|\{bad\}/);
   const editor=renderToStaticMarkup(React.createElement(DietarySettings,{value:diet,onChange:noop}));
-  assert.match(editor,/readonly=""/i);assert.match(editor,/original data is preserved/i);assert.doesNotMatch(editor,/MealCaddie dietary settings v1|\{bad\}/);
+  assert.match(editor,/readonly=""/i);assert.match(editor,/Your original entry is kept/i);assert.doesNotMatch(editor,/MealCaddie dietary settings v1|\{bad\}/);
  }
  assert.equal(props.formState.diet,diet);
 });
@@ -43,7 +43,7 @@ test('Plan has one unified pantry picker and leaves breakfast/lunch disabled for
   const html=renderToStaticMarkup(React.createElement(SmartCartContextForm,{...props,step:3,onStepChange:noop}));
   assert.equal((html.match(/Search or add ingredients/g)||[]).length,1);assert.doesNotMatch(html,/Pantry Check|Pantry Quick-Select|Pantry Snapshot/);
   const treats=renderToStaticMarkup(React.createElement(SmartCartContextForm,{...props,step:4,onStepChange:noop}));
-  assert.match(treats,/planned for a future update/);
+  assert.doesNotMatch(treats,/Breakfast|Lunch/);
   assert.match(treats,/Include sweet treats/);
   assert.match(treats,/Not this week/);
   assert.doesNotMatch(treats,/type="checkbox"|Search or add ingredients/);
@@ -62,17 +62,19 @@ test('final requests are editable only on Review and neither field is required',
    const html = render(5,include,avoid);
    const fields = html.match(/<input[^>]*>/g);
    assert.equal(fields.length,2);
-   assert.ok(fields.every(field => !/\brequired\b/.test(field) && /aria-describedby/.test(field)));
+   assert.ok(fields.every(field => !/\brequired\b/.test(field)));
+   assert.match(html, /<label[^>]+for="[^"]+-include"[^>]*>Foods to include \(optional\)/);
+   assert.match(html, /<label[^>]+for="[^"]+-avoid"[^>]*>Foods to skip \(optional\)/);
    assert.match(fields[0],new RegExp(`value="${include}"`));
    assert.match(fields[1],new RegExp(`value="${avoid}"`));
-   assert.match(html,/Any final requests for your week\?[\s\S]*Enter any food allergies[\s\S]*>Generate<\/button>/);
+   assert.match(html,/Any final requests for your week\?[\s\S]*Add food allergies[\s\S]*>Generate meals<\/button>/);
  }
 });
 
 test('pantry starts compact with unknown-amount guidance, without mounting edit forms',()=>{
  const {SmartCartPantryEditor}=load(path.resolve('components/smart-cart-pantry-editor.tsx'));
  const html=renderToStaticMarkup(React.createElement(SmartCartPantryEditor,{entries:[{name:'Rice',status:'owned'}],options:{Staples:['Rice']},onChange:noop,requirements:[{item_key:'rice',needed_amount:'2 cups',requirement_key:'current'}]}));
- assert.match(html,/Amount unknown/);assert.match(html,/unknown amount still needs a quantity check/);assert.match(html,/Staples/);assert.match(html,/aria-expanded="false"/);
+ assert.match(html,/Amount unknown/);assert.match(html,/Check unknown amounts before cooking/);assert.match(html,/Staples/);assert.match(html,/aria-expanded="false"/);
  assert.doesNotMatch(html,/Quantity \(optional\)|<select|Remove Rice from pantry/);
  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
 });
@@ -95,13 +97,13 @@ test('day controls expose occupancy and the explicit swap, including a way to re
  assert.equal((html.match(/<option/g)||[]).length,8);assert.match(html,/<option value="Tuesday" disabled="">Tuesday — Roast/);assert.match(html,/Sunday — Available/);
  const {SmartCartScheduleDialog}=load(path.resolve('components/smart-cart-schedule-dialog.tsx'));
  const dialog=renderToStaticMarkup(React.createElement(SmartCartScheduleDialog,{meal,meals:[meal,other],editing:true,onClose:noop,onAdd:noop}));
- assert.equal((dialog.match(/type="radio"/g)||[]).length,8);assert.match(dialog,/Occupied — Roast/);assert.match(dialog,/Flexible — no day assigned/);assert.match(dialog,/not recipes or AI allowance/);
+ assert.equal((dialog.match(/type="radio"/g)||[]).length,8);assert.match(dialog,/Occupied — Roast/);assert.match(dialog,/Flexible — no day assigned/);assert.match(dialog,/only changes your schedule/);
 });
 
 test('Shop renders shortages and incomplete prices without claiming a zero-cost budget',()=>{
  const {SmartCartGrocerySidebar}=load(path.resolve('components/smart-cart-grocery-sidebar.tsx'));
  const props=new Proxy({displayGroceriesByCategory:[['Produce',[{category:'Produce',name:'Carrot',item_key:'carrot',estimated_price:0,price_status:'unavailable',needed_amount:'3',shortage_amount:'1',pantry_note:'Pantry: 2 each available.',meal_names:['Soup','Roast']}]]],skippedGroceriesByCategory:[],restoredItems:[],checkedItems:new Set(),customItems:[],hasUnknownPrices:true,totalCost:0,parsedBudget:60,budgetPercentage:0,rawBudgetPercentage:0,budgetStatusLabel:'Budget check pending',budgetStatusTextClass:'text-ink/65',budgetProgressBarClass:'bg-stone-400',formatCurrency:n=>`$${n.toFixed(2)}`},{get:(o,k)=>typeof k==='string'&&k.startsWith('on')?noop:o[k]});
  const html=renderToStaticMarkup(React.createElement(SmartCartGrocerySidebar,props));
- assert.match(html,/Recipes use 3/);assert.match(html,/Still need 1/);assert.match(html,/Pantry: 2 each available/);assert.match(html,/Estimate unavailable/);assert.doesNotMatch(html,/\$0\.00/);assert.match(html,/incomplete estimate cannot verify your budget/);
+ assert.match(html,/Recipes use 3/);assert.match(html,/Still need 1/);assert.match(html,/Pantry: 2 each available/);assert.match(html,/Estimate unavailable/);assert.doesNotMatch(html,/\$0\.00/);assert.match(html,/Check package sizes and store prices before using this estimate/);
  for(const label of html.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/g))assert.doesNotMatch(label[1],/<button/);
 });

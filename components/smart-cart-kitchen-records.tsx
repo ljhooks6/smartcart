@@ -32,8 +32,8 @@ function StockSummary({receipt}:{receipt:InventoryReceipt}) {
     {command.kind==="cook" ? <p className="break-words"><strong>{command.recipe.name}</strong><br />{command.yield.prepared} prepared · {command.yield.eaten} eaten · {command.yield.stored} stored · {command.yield.discarded} discarded · {command.yield.prepared-command.yield.eaten-command.yield.stored-command.yield.discarded} unaccounted</p> : null}
     {receipt.changes.length ? <ul className="divide-y divide-pine/15 rounded-xl bg-cream px-4">
       {receipt.changes.map(change=><li key={change.before?.name??change.after?.name} className="py-2 break-words"><strong>{change.before?.name??change.after?.name}</strong><p className="text-sm">Before: {stockLabel(change.before)} · After: {stockLabel(change.after)}</p></li>)}
-    </ul> : <p className="text-sm text-ink/75">This record makes no raw Pantry deduction.</p>}
-    {command.kind==="cook" && command.usage.some(item=>item.source==="untracked") ? <p className="rounded-xl bg-cream p-3 text-sm">Some ingredients came from outside measured Pantry stock. This receipt records their use without deducting them.</p> : null}
+    </ul> : <p className="text-sm text-ink/75">Pantry amounts won’t change.</p>}
+    {command.kind==="cook" && command.usage.some(item=>item.source==="untracked") ? <p className="rounded-xl bg-cream p-3 text-sm">Ingredients used from elsewhere won’t be taken out of Pantry.</p> : null}
     {receipt.batch ? <p className="rounded-xl bg-sage/25 p-3 text-sm"><strong>{receipt.batch.after.name}</strong><br />Prepared portions remaining: {receipt.batch.after.remaining}</p> : null}
   </div>;
 }
@@ -115,14 +115,14 @@ export function SmartCartKitchenRecords({owner,mode,state,initial,blocked,stockB
     if(!recovering) {
       const reason=command.kind==="cook" ? cookBlocked : blocked;
       if(reason||inventory.revision!==command.revision){setError(reason||"Inventory changed. Go back and review the latest amounts.");return;}
-      try{rememberPendingInventory(window.localStorage,owner,pendingMode,command,token);}catch{setError("A recovery record could not be saved on this device. Nothing changed.");return;}
+      try{rememberPendingInventory(window.localStorage,owner,pendingMode,command,token);}catch{setError("This device couldn’t save your review. Nothing changed.");return;}
     }
     locked.current=true;setBusy(true);setError("");
     try {const committed=await onCommit(command,token,recovering);settle(command.id);setReceipt(committed);setPreview(null);if(command.kind==="cook")setLoaded(null);}
     catch(reason){
       if(reason instanceof InventoryError || reason instanceof InventoryRequestFailure && ["stale","invalid","conflict"].includes(reason.code??""))settle(command.id);
       else {try{setPending(readPendingRecord(window.localStorage,owner,pendingMode));}catch{/* Leave the original reference alone. */}}
-      setError(reason instanceof Error?reason.message:"Recover this record before trying another one.");
+      setError(reason instanceof Error?reason.message:"Check whether this record saved before starting another.");
     } finally {locked.current=false;setBusy(false);}
   }
   function viewBatch(item:PreparedBatch) {
@@ -138,20 +138,20 @@ export function SmartCartKitchenRecords({owner,mode,state,initial,blocked,stockB
   return <>
     <section className="my-4 rounded-2xl border border-pine/15 bg-white p-4" aria-label="Leftovers and cooking records">
       <h2 className="font-display text-xl text-pine">Leftovers and cooking records</h2>
-      <p className="my-2 text-sm leading-6">{batches.length ? `${remaining} recorded ${remaining===1?"portion":"portions"} across ${batches.length} prepared ${batches.length===1?"batch":"batches"}. Review storage before serving.` : "Stored portions appear here after you confirm a cooking record."}</p>
+      <p className="my-2 text-sm leading-6">{batches.length ? `${remaining} recorded ${remaining===1?"portion":"portions"} across ${batches.length} prepared ${batches.length===1?"batch":"batches"}. Review storage before serving.` : "No leftovers saved yet."}</p>
       {mode==="device" ? <p className="my-2 text-sm text-ink/70">Your cooking records stay on this device.</p> : null}
-      <button type="button" className={secondary} onClick={openRecords}>{pending ? "Recover cooking record" : loaded && !receipt ? "Open cooking records or resume review" : "Open cooking records"}</button>
+      <button type="button" className={secondary} onClick={openRecords}>{pending ? "Recover cooking record" : loaded && !receipt ? "Open cooking records" : "Open cooking records"}</button>
       {loaded&&!receipt&&!pending&&!open ? <button type="button" className={`ml-2 ${secondary}`} onClick={()=>{setView("cook");setOpen(true);}}>Resume cooking review</button> : null}
     </section>
-    <SmartCartDialog open={open} title="Cooking records" description="Confirm what actually happened before changing Pantry or leftover portions." busy={busy} onClose={close}>
-      <h3 tabIndex={-1} ref={heading} className="mb-3 font-display text-xl text-pine">{phase==="receipt" ? receiptTitle(receipt!) : phase==="pending" ? "Recover your confirmation" : phase==="review" ? "Check these changes" : phase==="cook" ? "Record your cooked batch" : phase==="batch" ? batch?.name : "Prepared food and recent receipts"}</h3>
+    <SmartCartDialog open={open} title="Cooking records" description="Review what you used and how many portions you made." busy={busy} onClose={close}>
+      <h3 tabIndex={-1} ref={heading} className="mb-3 font-display text-xl text-pine">{phase==="receipt" ? receiptTitle(receipt!) : phase==="pending" ? "Recover your confirmation" : phase==="review" ? "Check these changes" : phase==="cook" ? "Record your cooked batch" : phase==="batch" ? batch?.name : "Leftovers and recent records"}</h3>
       {error ? <p role="alert" ref={alert} tabIndex={-1} className="my-3 rounded-lg bg-cream p-3 text-sm text-berry">{error}</p> : null}
       {receipt ? <>
         <p role="status" className="mb-3">Your record is saved.</p><StockSummary receipt={receipt} />
-        <p className="mt-3 text-sm text-ink/75">If something was entered incorrectly, measure current Pantry stock or correct the remaining batch. Raw stock is never restored by undoing a cooking record.</p>
+        <p className="mt-3 text-sm text-ink/75">To fix a mistake, update your pantry amounts or the portions left. Changing this record won’t put ingredients back.</p>
         <button type="button" className={`mt-3 ${primary}`} onClick={openRecords}>Back to cooking records</button>
       </> : pending ? <>
-        <p className="mb-3">Check the original confirmation. Retrying uses the same operation and cannot record it twice.</p>
+        <p className="mb-3">Check whether this saved. It won’t be recorded twice.</p>
         <button type="button" className={primary} disabled={busy} onClick={()=>void submit(pending.operation as KitchenCommand,pending.authorization,true)}>Recover this record</button>
       </> : preview ? <>
         <StockSummary receipt={preview}/>
@@ -159,16 +159,16 @@ export function SmartCartKitchenRecords({owner,mode,state,initial,blocked,stockB
           <button type="button" className={secondary} disabled={busy} onClick={()=>{setError("");setPreview(null);}}>Back</button></div>
       </> : phase==="cook" ? loaded ? <div className="space-y-4">
         <p><strong>{loaded.recipe.name}</strong> · recipe serves {loaded.recipe.servings}</p>
-        <p className="text-sm text-ink/75">The recipe’s planned servings stay fixed. Enter the portions you actually prepared below. Use a new plan to recalculate ingredients for different intended servings.</p>
-        {!loaded.recipe.verified?<p className="rounded-lg bg-cream p-3 text-sm">Saved recipe without a verified source. Check its ingredients and report only what you used.</p>:null}
+        <p className="text-sm text-ink/75">Enter how many portions you made. Make a new plan to get amounts for a different serving size.</p>
+        {!loaded.recipe.verified?<p className="rounded-lg bg-cream p-3 text-sm">We couldn’t verify this saved recipe’s source. Check the ingredients and record what you used.</p>:null}
         {cookBlocked ? <p className="text-sm text-berry">{cookBlocked} <button type="button" className="min-h-11 font-semibold underline" onClick={()=>{close();onPantry();}}>Open Pantry</button></p>:null}
         <div className="space-y-2">{loaded.recipe.ingredients.map((item,index)=>{
           const row=uses[index];if(!row)return null;
           return <fieldset key={index} className="min-w-0 rounded-xl border border-pine/20 p-3"><legend className="max-w-full break-words px-1 font-semibold">{plannedUse(item.name,item.amount).name}</legend>
             <p className="text-sm text-ink/75">Planned: {item.amount||"see recipe"}.</p>
             <label className="block text-sm">Source<select className={field} value={row.source} onChange={event=>edit(index,{source:event.target.value as UseDraft["source"]})}>
-              <option value="pantry">Deduct from measured Pantry</option>{!loaded.recipe.pantryOnly?<option value="untracked">Used from an untracked source</option>:null}
-              {plannedUse(item.name,item.amount).name.toLowerCase()==="water" ? <option value="water">Listed tap water</option>:null}<option value="unused">Didn’t use this ingredient</option>
+              <option value="pantry">Use from Pantry</option>{!loaded.recipe.pantryOnly?<option value="untracked">Use from somewhere else</option>:null}
+              {plannedUse(item.name,item.amount).name.toLowerCase()==="water" ? <option value="water">Listed tap water</option>:null}<option value="unused">Didn’t use</option>
             </select></label>
             {row.source==="pantry"||row.source==="untracked"?<div className="grid gap-2 sm:grid-cols-2">
               <label className="block text-sm">Actual amount<input className={field} inputMode="decimal" value={row.amount} onChange={event=>edit(index,{amount:event.target.value})}/></label>
@@ -177,7 +177,7 @@ export function SmartCartKitchenRecords({owner,mode,state,initial,blocked,stockB
         })}</div>
         <fieldset className="grid gap-2 rounded-xl border border-pine/20 p-3 sm:grid-cols-2"><legend className="px-1 font-semibold">Portions</legend>
           {([["prepared","Actual portions prepared"],["eaten","Portions eaten"],["stored","Portions stored for later"],["discarded","Portions discarded"]] as const).map(([key,label])=><label key={key} className="text-sm">{label}<input className={field} type="number" min={key==="prepared"?1:0} max={100} step={1} value={yieldDraft[key]} onChange={event=>setYield(old=>({...old,[key]:event.target.value}))}/></label>)}
-          <p className="text-sm text-ink/70 sm:col-span-2">Unaccounted portions stay unaccounted. Only confirmed stored portions become leftovers.</p>
+          <p className="text-sm text-ink/70 sm:col-span-2">Only portions you mark as stored count as leftovers.</p>
         </fieldset>
         <label className="block text-sm">Prepared date and time<input type="datetime-local" className={field} value={preparedTime} onChange={event=>setPreparedTime(event.target.value)}/></label>
         {Number(yieldDraft.stored)>0?<fieldset className="rounded-xl border border-pine/20 p-3">
@@ -189,16 +189,16 @@ export function SmartCartKitchenRecords({owner,mode,state,initial,blocked,stockB
         <button type="button" className={primary} disabled={Boolean(cookBlocked)} onClick={showPreview}>Review Pantry and portions</button>
       </div> : <p role="status">{busy ? "Checking the saved recipe…" : "Reopen the saved recipe to resume."}</p> : phase==="batch" && batch ? <div className="space-y-3">
         <p>{batch.remaining} of {batch.initialStored} stored portions remain. Prepared {new Date(batch.preparedAt).toLocaleString()}.</p>
-        <p className="text-sm">Recorded storage: {batch.storage}. Storage and ingredient checks cannot verify whether an individual batch is safe.</p>
+        <p className="text-sm">Storage: {batch.storage}. We can’t tell whether these leftovers are safe to eat.</p>
         <p className="text-sm">When reheating is appropriate, use a food thermometer and heat leftovers to 165°F (74°C). <a className="underline" href={leftoversReheatingSource}>USDA reheating guidance</a></p>
         {leftoverStorageHold(batch) ? <p className="rounded-lg bg-cream p-3 text-sm">{leftoverStorageHold(batch)}</p> : null}
         {blocked ? <p className="text-sm text-berry">{blocked}</p> : null}
-        <label className="block text-sm">What happened?<select className={field} value={batchAction} onChange={event=>setBatchAction(event.target.value as LeftoverCommand["action"])}><option value="eat">Record portions eaten</option><option value="discard">Record portions discarded</option><option value="correct">Correct remaining portions downward</option></select></label>
+        <label className="block text-sm">What happened?<select className={field} value={batchAction} onChange={event=>setBatchAction(event.target.value as LeftoverCommand["action"])}><option value="eat">Record portions eaten</option><option value="discard">Record portions discarded</option><option value="correct">Reduce the number of portions left</option></select></label>
         {batchAction==="eat" ? <button className={secondary} type="button" disabled={batchBusy||!!leftoverStorageHold(batch)} onClick={()=>void checkBatch(batch)}>{batchChecked?"Storage and preferences checked":"Review storage and preferences"}</button> : null}
         <label className="block text-sm">Number of portions<input className={field} type="number" min="1" max={batch.remaining} step="1" value={portions} onChange={event=>setPortions(event.target.value)} /></label>
         <div className="flex flex-wrap gap-2"><button type="button" className={primary} disabled={Boolean(blocked)||batchAction==="eat"&&!batchChecked} onClick={showPreview}>Review leftover change</button><button type="button" className={secondary} onClick={openRecords}>Back</button></div>
       </div> : <div className="space-y-3">
-        {batches.length ? <ul className="divide-y divide-pine/15">{batches.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span><strong>{item.name}</strong><br />{item.remaining} portions · {new Date(item.preparedAt).toLocaleDateString()} · {item.storage}</span><button type="button" className={secondary} onClick={()=>viewBatch(item)}>Select batch</button></li>)}</ul> : <p>No stored portions are recorded.</p>}
+        {batches.length ? <ul className="divide-y divide-pine/15">{batches.map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span><strong>{item.name}</strong><br />{item.remaining} portions · {new Date(item.preparedAt).toLocaleDateString()} · {item.storage}</span><button type="button" className={secondary} onClick={()=>viewBatch(item)}>Select batch</button></li>)}</ul> : <p>No leftovers saved yet.</p>}
         {history.length ? <ul className="divide-y divide-pine/15">{history.slice(0,20).map(item=><li key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span>{receiptTitle(item)} · {new Date(item.at).toLocaleDateString()}</span><button type="button" className={secondary} onClick={()=>setReceipt(item)}>View receipt</button></li>)}</ul> : null}
         {loaded ? <button type="button" className={secondary} onClick={()=>setView("cook")}>Resume cooking review</button> : null}
       </div>}

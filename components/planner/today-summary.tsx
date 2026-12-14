@@ -6,11 +6,11 @@ import { CollectionProgress } from "./kitchen-experience";
 import styles from "./planner-shell.module.css";
 
 const nextActions = {
-  plan: { title: "Plan something good.", description: "Start with your pantry, time and budget.", button: "Plan your week" },
-  meals: { title: "Your meal options are ready.", description: "Choose the meals you want to make this week.", button: "Choose meals" },
-  shop: { title: "Get ready to shop.", description: "Check what you have and see what still needs to be collected.", button: "Open shopping list" },
-  pantry: { title: "Check what you have.", description: "Confirm amounts for the meals you chose. Unanswered items stay separate from purchases.", button: "Review pantry amounts" },
-  cook: { title: "Choose what to cook.", description: "Open your lineup for ingredients and cooking instructions.", button: "Open Cook" },
+  plan: { title: "Plan your week", description: "Start with your pantry, time and budget.", button: "Plan your week" },
+  meals: { title: "Your meal options are ready.", description: "", button: "Choose meals" },
+  shop: { title: "Get ready to shop.", description: "See what you still need.", button: "Open shopping list" },
+  pantry: { title: "Check what you have.", description: "Check what’s on hand. Unconfirmed amounts stay off your shopping list.", button: "Review pantry amounts" },
+  cook: { title: "Choose what to cook.", description: "", button: "Open Cook" },
 } as const;
 
 export function selectTodayTask({ needsReview, isPlanning, loading, loadError, scheduleToday, pantryCheckCount, groceryCount, collectedCount, hasSelectedMeals, hasOptions }: {
@@ -58,11 +58,11 @@ export function TodaySummary({ onNavigate, meals, hasSelectedMeals, groceryCount
   const task = selectTodayTask({ needsReview: !!onReviewRecovery, isPlanning, loading, loadError: !!loadError,
     scheduleToday: !!scheduledToday.length, pantryCheckCount, groceryCount, collectedCount, hasSelectedMeals, hasOptions });
   const action = task === "review"
-    ? { title: "Review your kitchen preferences.", description: "Check the settings that apply to your next plan.", button: "Review current kitchen preferences" }
+    ? { title: "Review your kitchen preferences.", description: "Check the settings that apply to your next plan.", button: "Review kitchen settings" }
     : task === "progress"
-      ? { title: "Your plan is underway.", description: "You can keep using MealCaddie while it prepares your meals.", button: "View planning progress" }
+      ? { title: "Your plan is underway.", description: "You can keep using MealCaddie.", button: "View planning progress" }
       : task === "loading" ? { title: "Loading your saved week…", description: "", button: null }
-        : task === "unavailable" ? { title: "Your saved week couldn’t load.", description: loadError, button: onRetryWeek ? "Retry loading your week" : null }
+        : task === "unavailable" ? { title: "Your saved week couldn’t load.", description: loadError, button: onRetryWeek ? "Try again" : null }
           : task === "cook" && scheduledToday.length ? { ...nextActions.cook, title: "See what’s scheduled today." }
             : nextActions[task];
   const runAction = task === "review" ? onReviewRecovery : task === "progress" ? onViewProgress :

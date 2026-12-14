@@ -25,7 +25,7 @@ export function SmartCartPantryCheck({ items, onAnswer, onOpenPantry }: {
     <h3 id={id} tabIndex={-1} className="font-display text-xl text-pine">Check Pantry</h3>
     <p role="status" className="text-sm">{message}</p>
     {items.length ? <>
-      <p className="text-sm">Quick pantry check · Optional. These ingredients stay separate from purchases until you decide.</p>
+      <p className="text-sm">Check your pantry (optional). These items stay off your shopping list until you decide.</p>
       {questions.map(item => <fieldset key={item.item_key} className="min-w-0 space-y-2 rounded-xl bg-white p-3">
         <legend className="break-words px-1 text-sm font-semibold text-pine">{item.name}</legend>
         <p className="break-words text-sm">{item.pantry_only_requirement
