@@ -148,7 +148,7 @@ export function SmartCartLibrarySections({
       <SmartCartFirstUseGuide area="vault" showGuidance={showGuidance} onDismissGuidance={onDismissGuidance} />
       {userPlan === "free" ? (
         <p className="text-sm leading-6 text-ink/70">
-          Free plans can save up to <strong>{vaultLimit}</strong> recipes. MealCaddie Plus gives your saved library more room to grow.
+          Free saves up to <strong>{vaultLimit}</strong> recipes. Plus saves more.
         </p>
       ) : null}
       <button

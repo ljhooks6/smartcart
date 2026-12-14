@@ -2735,9 +2735,9 @@ export function SmartCartApp() {
               </>
             ) : (
               <div className="rounded-[1.5rem] border border-dashed border-rose-200 bg-rose-50 px-4 py-10 text-center text-ink/60">
-                <p className="font-display text-2xl text-ink">Meals will land here</p>
+                <p className="font-display text-2xl text-ink">No meal ideas yet</p>
                 <p className="mt-3 text-sm leading-7">
-                  Build your plan first, then return here to choose your meals and Sweet Treats.
+                  Make a plan to see your meal ideas.
                 </p>
                 <button type="button" className="mt-2 min-h-11 font-semibold text-pine underline" onClick={() => navigateToStage("plan")}>Open Plan</button>
               </div>
